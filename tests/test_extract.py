@@ -153,8 +153,9 @@ def test_personal_data_is_masked_and_reveals_are_audited(processed):
     assert region_mean(mei.post(f"/api/documents/{doc}/pages/1/link?reveal=true").json()["url"]) > 100
     link = hafiz.post(f"/api/documents/{doc}/pages/1/link").json()["url"]
     assert p.client.get(link.replace("v=pg", "v=pgr")).status_code == 403             # cannot upgrade a masked link
-    events = p.app.con.execute("SELECT action, actor, detail FROM audit_events WHERE action='reveal_pii'").fetchall()
-    assert {e[1] for e in events} == {"u-meiling"} and len(events) >= 3
+    events = p.app.con.execute("SELECT actor, outcome FROM audit_events WHERE action='reveal_pii'").fetchall()
+    assert {e[0] for e in events if e[1] == "allowed"} == {"u-meiling"} and sum(e[1] == "allowed" for e in events) >= 3
+    assert {e[0] for e in events if e[1] == "denied"} == {"u-hafiz"}                    # refused attempts are audited too
     everything = " ".join(str(r[0]) for r in p.app.con.execute("SELECT detail FROM audit_events"))
     everything += " ".join(str(r[0]) for r in p.app.con.execute("SELECT body FROM queue_messages"))
     assert not any(v in everything for v in PII_VALUES)

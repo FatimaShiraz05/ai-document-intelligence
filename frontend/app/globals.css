@@ -106,3 +106,14 @@ button.tile.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) ins
 table.record tr.missing td { background: rgba(207,34,46,.06); }
 table.record tr.unsure td { background: rgba(191,135,0,.08); }
 .warn-text { color: var(--warn-ink, #9a6700); font-weight: 600; }
+
+/* phase 6: review */
+.wbox.field { outline: 2px solid rgba(56,139,253,.8); background: rgba(56,139,253,.10); cursor: pointer; z-index: 2; }
+table.record tr { cursor: default; }
+table.record tr.selected td { background: rgba(26,127,55,.14); }
+ul.reasons { margin: 0; padding-left: 16px; font-size: .9em; }
+ul.reasons li.blocking { color: var(--bad-ink, #cf222e); font-weight: 600; }
+.decide { border-top: 1px solid var(--line, #30363d); padding-top: 10px; margin-top: 6px; }
+button.danger { color: var(--bad-ink, #cf222e); }
+table.history s { opacity: .7; }
+.filters { margin-bottom: 12px; flex-wrap: wrap; }

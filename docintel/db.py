@@ -58,6 +58,22 @@ CREATE TABLE IF NOT EXISTS pii_findings (doc_id TEXT NOT NULL, org_id TEXT NOT N
     label TEXT, severity TEXT, value TEXT NOT NULL, masked TEXT NOT NULL, box TEXT);
 CREATE INDEX IF NOT EXISTS pii_doc ON pii_findings (doc_id);
 
+-- Phase 6: human review. Corrections and decisions are append-only: the history cannot be rewritten.
+CREATE TABLE IF NOT EXISTS review_tasks (doc_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, assignee TEXT, assigned_by TEXT,
+    assigned_at TEXT, first_approver TEXT, first_approved_at TEXT, second_reasons TEXT);
+CREATE TABLE IF NOT EXISTS field_corrections (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id TEXT NOT NULL, org_id TEXT NOT NULL,
+    field TEXT NOT NULL, old_value TEXT, new_value TEXT, printed TEXT, reviewer TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS review_decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id TEXT NOT NULL, org_id TEXT NOT NULL,
+    actor TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT, detail TEXT, at TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS corrections_no_update BEFORE UPDATE ON field_corrections
+    BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS corrections_no_delete BEFORE DELETE ON field_corrections
+    BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS decisions_no_update BEFORE UPDATE ON review_decisions
+    BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS decisions_no_delete BEFORE DELETE ON review_decisions
+    BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
+
 CREATE TABLE IF NOT EXISTS audit_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT, org_id TEXT,
     action TEXT NOT NULL, resource TEXT, outcome TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_org_ts ON audit_events (org_id, ts);

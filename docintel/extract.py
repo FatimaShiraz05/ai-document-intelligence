@@ -356,10 +356,9 @@ INSTRUCTION_LIKE = re.compile(
 
 
 # ------------------------------------------------------------------ checks (code)
-def build_record(found, lines, pages, today=None):
-    """Normalise every found value and run every check. Returns (fields, checks, flags, items)."""
-    today = today or date.today()
-    fields, flags, checks = {}, set(), []
+def normalise(found):
+    """Found values -> field records with normalised values (code, not AI)."""
+    fields = {}
     for name in FIELDS:
         f = found.get(name)
         rec = {"name": name, "printed": f.printed if f else None, "value": None, "page": f.page if f else None,
@@ -368,7 +367,6 @@ def build_record(found, lines, pages, today=None):
             if name in ("invoice_date", "due_date"):
                 rec["value"], amb = parse_date(f.printed)
                 if amb:
-                    flags.add("ambiguous_date")
                     rec["ambiguous"] = True
             elif name in ("subtotal", "tax", "total"):
                 m = re.search(AMOUNT, f.printed)
@@ -382,10 +380,77 @@ def build_record(found, lines, pages, today=None):
             else:
                 rec["value"] = f.printed.strip()
             if f.extra.get("suspicious_characters"):
-                flags.add("invoice_number_suspicious")
+                rec["suspicious"] = True
             if "rate_printed" in f.extra:
                 rec["rate_printed"] = f.extra["rate_printed"]
         fields[name] = rec
+    return fields
+
+
+def build_record(found, lines, pages, today=None):
+    """Normalise every found value and run every check. Returns (fields, checks, flags, items)."""
+    fields = normalise(found)
+    items, unread = line_items(lines)
+    checks, flags = check_fields(fields, items, unread, len(pages), today)
+    return fields, checks, flags, items
+
+
+CHECK_FLAGS = {"low_confidence", "currency_not_allowed", "currency_mismatch", "date_in_future", "due_before_invoice",
+               "tax_rate_not_allowed", "line_items_unreadable", "second_approval_amount", "ambiguous_date",
+               "invoice_number_suspicious", "multi_page", "duplicate_invoice_number"}
+BLOCKING = {"currency_not_allowed", "tax_rate_not_allowed", "due_before_invoice"}   # plus missing_* and arithmetic_*
+
+
+def is_check_flag(f):
+    """Flags that come from field values; they are recomputed whenever a reviewer corrects a field."""
+    return f in CHECK_FLAGS or f.startswith(("missing_", "arithmetic_"))
+
+
+def is_blocking(f):
+    """A record with one of these cannot be approved: correct the value or reject the invoice."""
+    return f in BLOCKING or f.startswith(("missing_", "arithmetic_"))
+
+
+def normalise_correction(name, raw):
+    """A reviewer's typed value -> normalised value. Raises ValueError with a plain message."""
+    v = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if name not in FIELDS:
+        raise ValueError("unknown field")
+    if not v:
+        if name in REQUIRED:
+            raise ValueError("this field is required")
+        return None
+    if name in ("invoice_date", "due_date"):
+        iso, amb = parse_date(v)
+        if not iso:
+            raise ValueError("not a date: use YYYY-MM-DD, e.g. 2026-12-03")
+        if amb:
+            raise ValueError("day and month could be swapped: use YYYY-MM-DD")
+        return iso
+    if name in ("subtotal", "tax", "total"):
+        m = re.fullmatch(r"(?:RM|S\$|US\$|USD|SGD|MYR)?\s?([\d,]+(?:\.\d{1,2})?)", v, re.I)
+        a = parse_amount(m[1]) if m else None
+        if a is None or a < 0:
+            raise ValueError("not an amount: use digits, e.g. 1845.72")
+        return str(a)
+    if name == "currency":
+        c = SYMBOLS.get(v, v.upper())
+        if not re.fullmatch(r"[A-Z]{3}", c):
+            raise ValueError("use a 3-letter currency code, e.g. MYR")
+        return c
+    if len(v) > 200:
+        raise ValueError("too long (200 characters at most)")
+    return v
+
+
+def check_fields(fields, items, unread, n_pages, today=None):
+    """Every rule from config/fields.json on normalised field records. Returns (checks, flags)."""
+    today = today or date.today()
+    flags, checks = set(), []
+    if any(r.get("ambiguous") for r in fields.values()):
+        flags.add("ambiguous_date")
+    if fields["invoice_number"].get("suspicious"):
+        flags.add("invoice_number_suspicious")
 
     def add(name, ok, detail, flag=None):
         checks.append({"check": name, "ok": ok, "detail": detail})
@@ -426,7 +491,6 @@ def build_record(found, lines, pages, today=None):
             add("tax matches an allowed rate", ok, f"tax {tx} on {st}", "arithmetic_tax_mismatch")
     if st is not None and tx is not None and tt is not None:
         add("total = subtotal + tax", abs(st + tx - tt) <= TOL, f"{st} + {tx} = {st + tx}; printed {tt}", "arithmetic_total_mismatch")
-    items, unread = line_items(lines)
     if not items and unread:
         add("line items readable", False, f"{unread} row(s) under the table header could not be read", "line_items_unreadable")
     if items and unread:
@@ -441,9 +505,9 @@ def build_record(found, lines, pages, today=None):
             add("quantity × unit price = line amount", False, f"{len(bad)} line(s) do not multiply out", "arithmetic_lines_mismatch")
     if tt is not None and tt >= SECOND_APPROVAL_TOTAL:
         add("second approval", False, f"total {tt} ≥ {SECOND_APPROVAL_TOTAL}", "second_approval_amount")
-    if len(pages) > 1:
+    if n_pages > 1:
         flags.add("multi_page")
-    return fields, checks, flags, items
+    return checks, flags
 
 
 def page_flags(pages):

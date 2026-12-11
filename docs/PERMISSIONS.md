@@ -9,10 +9,10 @@ filters by it on every request. A record from another organisation answers "not 
 | Upload documents | | | ✓ | | | | |
 | See own uploads and their status | | | ✓ | | | | |
 | See all documents in the org (register) | | ✓ | | ✓ | ✓ | | ✓ completed only |
-| Open original file / page images | | ✓ | own | assigned | ✓ | | ✓ completed only |
-| Type page text when OCR fails (manual fallback) | | ✓ | | assigned (phase 6) | ✓ | | |
+| Open original file / page images | | ✓ | own | assigned, second approval, completed | ✓ | | ✓ completed only |
+| Type page text when OCR fails (manual fallback) | | ✓ | | assigned | ✓ | | |
 | See extracted fields | | ✓ | own | ✓ | ✓ | | ✓ completed only |
-| See full PII values (`view_pii`) | | | | assigned, audited | ✓ audited | | |
+| See full PII values (`view_pii`) | | | | during own review, audited | ✓ audited | | |
 | Correct fields, approve, reject | | | | assigned only | | | |
 | Second approval | | | | ✓ (not own first approval) | ✓ | | |
 | Assign review tasks | | ✓ | | | ✓ | | |

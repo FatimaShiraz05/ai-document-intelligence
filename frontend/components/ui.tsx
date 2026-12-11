@@ -10,11 +10,11 @@ export const when = (ts?: string | null) => (ts ? new Date(ts).toLocaleString("e
 
 const ICON: Record<string, string> = {
   rejected: "✕", denied: "✕", failed: "✕", dead: "✕", error: "✕", awaiting_upload: "●", checking: "⟳", cancelled: "–",
-  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", ready: "✓", needs_review: "!", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
+  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", ready: "✓", needs_review: "!", awaiting_second_approval: "⧗", review_rejected: "✕", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
 };
 const TONE: Record<string, string> = { rejected: "bad", denied: "bad", failed: "bad", dead: "bad", error: "bad",
   awaiting_upload: "warn", checking: "warn", retrying: "warn", queued: "neu", processing: "neu", cancelled: "neu",
-  stored: "good", processed: "good", ready: "good", needs_review: "warn", succeeded: "good", completed: "good", allowed: "good", ok: "good" };
+  stored: "good", processed: "good", ready: "good", needs_review: "warn", awaiting_second_approval: "warn", review_rejected: "bad", succeeded: "good", completed: "good", allowed: "good", ok: "good" };
 /** Status label: icon + words, never colour alone. */
 export function Chip({ cls, children }: { cls: string; children?: React.ReactNode }) {
   return <span className={"chip " + (TONE[cls] || "neu")}>{ICON[cls] ? ICON[cls] + " " : ""}{children ?? label(cls)}</span>;
@@ -28,7 +28,10 @@ export const Empty = ({ children }: { children: React.ReactNode }) => <p classNa
 export function ErrorBox({ error }: { error: any }) {
   if (!error || (error instanceof ApiError && error.status === 401)) return null;
   const s = error?.status;
-  const msg = s === 403 ? "You do not have permission to see this." : s === 404 ? "Not found (or not available to you)."
+  const own = error?.message && !["Forbidden", "Not Found"].includes(error.message) ? error.message : "";
+  const msg = s === 403 ? (own ? "Not allowed: " + own : "You do not have permission to see this.")
+    : s === 404 ? "Not found (or not available to you)."
+    : s === 409 || s === 422 ? own || "Please check and try again."
     : "Something went wrong: " + (error?.message || String(error));
   return <div className="banner bad" role="alert">{msg}</div>;
 }

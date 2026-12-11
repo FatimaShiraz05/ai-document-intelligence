@@ -27,7 +27,12 @@ PERMISSIONS = {
     "retry_jobs": {"platform_admin", "org_admin"},
     "simulate_faults": {"platform_admin"},                              # demo environment only
     "enter_page_text": {"compliance_manager", "org_admin"},             # manual fallback; reviewers with assignments (phase 6)
-    "view_pii": {"compliance_manager"},                                 # every reveal audited; reviewers when assigned (phase 6)
+    "view_pii": {"compliance_manager"},                                 # every reveal audited; assigned reviewers too (app.may_view_pii)
+    "view_review_queue": {"reviewer", "compliance_manager", "org_admin"},
+    "assign_reviews": {"compliance_manager", "org_admin"},
+    "review": {"reviewer"},                                             # correct, approve, reject: assigned documents only
+    "second_approve": {"reviewer", "compliance_manager"},               # never the person who approved first
+    "search_approved": {"org_admin", "reviewer", "compliance_manager", "viewer"},
 }
 SEE_ALL_DOCUMENTS = {"reviewer", "compliance_manager", "org_admin"}     # in their own organisation only
 OPEN_ANY_FILE = {"compliance_manager", "org_admin"}                      # reviewers: assigned documents (phase 6)

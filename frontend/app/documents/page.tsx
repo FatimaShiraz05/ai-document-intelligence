@@ -7,7 +7,7 @@ import { Chip, Empty, ErrorBox, Loading, Pager, bytes, label, useLoad, usePoll, 
 import { api, qs } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-const STATUSES = ["queued", "processing", "needs_review", "ready", "processed", "failed", "rejected", "awaiting_upload", "cancelled", "completed"];
+const STATUSES = ["queued", "processing", "needs_review", "ready", "awaiting_second_approval", "completed", "review_rejected", "processed", "failed", "rejected", "awaiting_upload", "cancelled"];
 
 function Register() {
   const s = useSession();

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import InvoiceRecord from "@/components/InvoiceRecord";
+import ReviewPanel from "@/components/ReviewPanel";
 import Shell from "@/components/Shell";
 import { Chip, ErrorBox, Loading, bytes, label, useLoad, usePoll, when } from "@/components/ui";
 import { api, post } from "@/lib/api";
@@ -55,6 +56,7 @@ function Doc({ id }: { id: string }) {
         </div>
       </div>
       <InvoiceRecord d={d} />
+      <ReviewPanel d={d} onChange={reload} screenLink />
       {d.job && (
         <div className="card" style={{ marginTop: 14 }}>
           <h2>Processing</h2>
@@ -84,7 +86,6 @@ function Doc({ id }: { id: string }) {
           </>}
         </div>
       )}
-      <p className="small muted" style={{ marginTop: 14 }}>Review, assignment and approval arrive in phase 6.</p>
     </>
   );
 }

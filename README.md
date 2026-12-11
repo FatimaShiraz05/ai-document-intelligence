@@ -3,9 +3,9 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: phases 1 to 5 of 8 are done** (scope and test data; upload center and register; background processing;
-OCR with page evidence; field extraction, checks and PII masking). Runs locally; nothing is deployed yet.
-Human review and approval come next.
+**Status: phases 1 to 6 of 8 are done** (scope and test data; upload center and register; background processing;
+OCR with page evidence; field extraction, checks and PII masking; human review and approval). Runs locally; nothing
+is deployed yet. Search, analytics and Snowflake come next.
 
 ## Run it locally
 
@@ -38,6 +38,25 @@ The upload works the same way for local disk and for Amazon S3:
 | Tenant isolation | Every query is filtered by organisation; another organisation's document answers "not found" and is audited. |
 | Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
 | Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
+
+## Phase 6: human review and approval
+
+Every invoice needs a person's approval before anything downstream may use it ([docintel/review.py](docintel/review.py)).
+
+* **Review queue** (`/review/`): open invoices, oldest first, filtered by status, reason (any flag) and age. A
+  compliance manager or org admin assigns each one to a reviewer. Reasons that block approval are shown in red.
+* **Reviewer screen** (`/review/doc/`): the source page beside the values. Click a value to see where it is printed
+  (green box); every other value is outlined in blue. The assigned reviewer corrects a value with a reason, and every
+  code check runs again on the corrected values. Dates must be typed unambiguously (YYYY-MM-DD).
+* **Decision history**: who assigned, corrected (old → new value, as printed, reason), approved, gave the second
+  approval or rejected, and when. The history tables are append-only (the database refuses updates and deletes).
+  The audit log records the field and reason, never the values.
+* **Approval rules (code):** a missing required value, arithmetic that does not add up, or a currency or tax rate
+  that is not allowed must be corrected, or the invoice rejected. Other warnings (personal data, faded scans, text
+  aimed at AI systems, duplicates) need a note saying what was checked. A second approval by a different person is
+  required for totals of 50,000 or more, or when the reviewer changed the total or the supplier.
+* **Downstream gate:** `GET /api/records` returns approved records only, and viewers see approved documents only.
+  An assigned reviewer can see full personal data during their review only; afterwards it is masked again.
 
 ## Phase 5: invoice record, checks and personal data
 
@@ -155,7 +174,7 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-184 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+193 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
@@ -172,6 +191,10 @@ flags, review decision, line items); each check rule on its own; date and amount
 data masked in the record, text and picture for every role without `view_pii`, revealed and audited for the
 compliance manager, and never in the audit log or queue; the rotated scan; text that tries to instruct an AI; and
 the optional AI reader with a fake client (masked input, grounding, disagreement, refusal fallback).
+9 cover phase 6: the guide's completion test (a reviewer corrects a value, approves and sees the full history);
+nothing unapproved reaches the downstream feed; blocking problems; second approvals by a different person; rejection;
+notes for warnings; personal data for the assigned reviewer only; who may assign, correct and approve; the
+append-only history; queue filters; and corrections surviving re-typed page text.
 
 ## Plan
 
@@ -180,7 +203,7 @@ the optional AI reader with a fake client (masked input, grounding, disagreement
 3. Background processing with a queue, retries and a dead-letter queue (done)
 4. OCR with page-level evidence (done)
 5. Field extraction, PII detection and masking, rule checks (done)
-6. Human review and approval with history
+6. Human review and approval with history (done)
 7. Search, analytics and Snowflake
 8. Security tests, staging deployment, demo and README
 

@@ -311,18 +311,24 @@ def buyer_name(con, org_id):
     return r[0] if r else ""
 
 
+def duplicate_of(con, org_id, doc_id, number, supplier):
+    """An earlier, still-valid document of this organisation with the same supplier and invoice number."""
+    return con.execute(
+        """SELECT a.doc_id FROM fields a JOIN fields b ON a.doc_id=b.doc_id AND b.name='supplier_name'
+           JOIN documents d ON d.doc_id=a.doc_id
+           WHERE a.org_id=? AND a.name='invoice_number' AND a.value=? AND lower(b.value)=lower(?) AND a.doc_id<>?
+           AND d.status NOT IN ('rejected','cancelled','review_rejected')
+           AND (d.created_at, d.doc_id) < (SELECT created_at, doc_id FROM documents WHERE doc_id=?)
+           ORDER BY d.created_at LIMIT 1""", (org_id, number, supplier, doc_id, doc_id)).fetchone()
+
+
 def save_record(con, doc, record, now):
     """Writes the record; call inside the caller's transaction. The duplicate check needs the database, so it is
     done here, against the organisation's other documents."""
     f = record["fields"]
     num, sup = f["invoice_number"]["value"], f["supplier_name"]["value"]
     if num and sup:
-        dup = con.execute(
-            """SELECT a.doc_id FROM fields a JOIN fields b ON a.doc_id=b.doc_id AND b.name='supplier_name'
-               JOIN documents d ON d.doc_id=a.doc_id
-               WHERE a.org_id=? AND a.name='invoice_number' AND a.value=? AND lower(b.value)=lower(?) AND a.doc_id<>?
-               AND d.status NOT IN ('rejected','cancelled') ORDER BY d.created_at LIMIT 1""",
-            (doc["org_id"], num, sup, doc["doc_id"])).fetchone()
+        dup = duplicate_of(con, doc["org_id"], doc["doc_id"], num, sup)
         record["checks"].append({"check": "invoice number unique for this supplier", "ok": dup is None,
                                  "detail": f"also on {dup[0]}" if dup else f"{num} not seen before for {sup}",
                                  "duplicate_of": dup[0] if dup else None})
@@ -346,7 +352,7 @@ def save_record(con, doc, record, now):
                        VALUES (?,?,?,?,?,?,?,?,?,?)""",
                     [(d, doc["org_id"], n, r["value"], r["printed"], r["page"], json.dumps(r["box"]) if r["box"] else None,
                       r["confidence"], r["source"],
-                      json.dumps({k: v for k, v in r.items() if k in ("ambiguous", "rate_printed", "currency_printed")}))
+                      json.dumps({k: v for k, v in r.items() if k in ("ambiguous", "rate_printed", "currency_printed", "suspicious")}))
                      for n, r in f.items()])
     con.executemany("""INSERT INTO pii_findings (doc_id, org_id, page, kind, label, severity, value, masked, box)
                        VALUES (?,?,?,?,?,?,?,?,?)""",

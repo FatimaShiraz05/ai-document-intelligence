@@ -4,7 +4,8 @@ export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "";   // "" = same o
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, msg: string) { super(msg); this.status = status; }
+  detail: any;
+  constructor(status: number, msg: string, detail?: any) { super(msg); this.status = status; this.detail = detail; }
 }
 
 export const store = {
@@ -35,7 +36,8 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   if (!r.ok) {
     let m: any = r.statusText;
     try { m = (await r.json()).detail || m; } catch { /* not json */ }
-    throw new ApiError(r.status, typeof m === "string" ? m : JSON.stringify(m));
+    if (Array.isArray(m)) m = m.map((x: any) => x.msg || String(x)).join("; ");        // FastAPI validation errors
+    throw new ApiError(r.status, typeof m === "string" ? m : m.message || JSON.stringify(m), typeof m === "object" ? m : undefined);
   }
   return ((r.headers.get("content-type") || "").includes("json") ? r.json() : r.text()) as Promise<T>;
 }

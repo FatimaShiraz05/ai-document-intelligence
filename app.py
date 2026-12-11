@@ -21,6 +21,7 @@ import statistics
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -34,6 +35,7 @@ from docintel import (
     ocr,
     pipeline,
     queues,
+    review,
     security,
     storage,
     validation,
@@ -80,7 +82,8 @@ OCR = ocr.make_engine()
 EXTRACTOR = extract.ClaudeExtractor() if os.environ.get("DOCINTEL_EXTRACTOR") == "claude" else None   # default: rules
 WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED, ocr=OCR,
                          extractor=EXTRACTOR)
-HAS_FILE = ("stored", "queued", "processing", "processed", "needs_review", "ready", "failed", "completed")
+HAS_FILE = ("stored", "queued", "processing", "processed", "needs_review", "ready", "awaiting_second_approval", "failed",
+            "completed", "review_rejected")
 
 
 def _inline_worker():
@@ -383,8 +386,8 @@ def cancel_upload(doc_id: str, c: Ctx = Depends(ctx)):
 
 
 # ------------------------------------------------------------------ register
-STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "needs_review", "ready", "failed",
-            "rejected", "cancelled", "completed")
+STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "needs_review", "ready", "awaiting_second_approval",
+            "failed", "rejected", "cancelled", "completed", "review_rejected")
 
 
 @app.get("/api/documents")
@@ -435,9 +438,10 @@ def document(doc_id: str, c: Ctx = Depends(ctx)):
     out["pages_out"] = [page_summary(r, names) for r in con.execute(
         "SELECT * FROM page_outputs WHERE doc_id=? AND org_id=? ORDER BY page", (doc_id, c.org_id))]
     out["can_view_pages"] = out["can_open_file"]
-    out["can_enter_text"] = out["can_open_file"] and can(c.role, "enter_page_text")
-    out["can_view_pii"] = can(c.role, "view_pii")
+    out["can_enter_text"] = out["can_open_file"] and may_enter_text(c, d)
+    out["can_view_pii"] = may_view_pii(c, d)
     out["record"] = record_view(doc_id, c.org_id)
+    out["review"] = review_view(c, d, names) if out["record"] else None
     return out
 
 
@@ -489,12 +493,18 @@ def record_view(doc_id, org_id, reveal=False):
 @app.post("/api/documents/{doc_id}/pii/reveal")
 def reveal_pii(doc_id: str, c: Ctx = Depends(ctx)):
     """Full personal-data values, for roles with view_pii. Every reveal is audited (kinds only, never values)."""
-    c.require("view_pii", f"doc:{doc_id}")
-    c.document(doc_id, "reveal_pii")
+    d = c.document(doc_id, "reveal_pii")
+    require_pii(c, d)
     rec = record_view(doc_id, c.org_id, reveal=True)
     audit(con, c.user_id, c.org_id, "reveal_pii", f"doc:{doc_id}", "allowed",
           {"kinds": sorted({p["kind"] for p in (rec or {}).get("pii", [])})})
     return {"pii": (rec or {}).get("pii", [])}
+
+
+def require_pii(c, d):
+    if not may_view_pii(c, d):
+        audit(con, c.user_id, c.org_id, "reveal_pii", f"doc:{d['doc_id']}", "denied", {"role": c.role})
+        raise HTTPException(403, "your role cannot see full personal data on this document")
 
 
 def _pii_boxes(doc_id, n):
@@ -521,7 +531,33 @@ def may_open(c, d):
         return d["owner_id"] == c.user_id
     if c.role == "viewer":
         return d["status"] == "completed"
-    return False                                   # reviewers: assigned documents only (review queue, phase 6)
+    if c.role == "reviewer":                       # assigned, waiting for a second approval, or approved (like viewers)
+        return is_assignee(c, d["doc_id"]) or d["status"] in ("awaiting_second_approval", "completed")
+    return False
+
+
+def is_assignee(c, doc_id):
+    t = review.task(con, doc_id)
+    return bool(t and t["assignee"] == c.user_id)
+
+
+def may_view_pii(c, d):
+    """Compliance managers always (audited). Reviewers only while the review is theirs: the assigned reviewer during the
+    first review, any other reviewer while a second approval is pending. Afterwards they see the masked values."""
+    if can(c.role, "view_pii"):
+        return True
+    if c.role != "reviewer":
+        return False
+    if d["status"] in review.IN_REVIEW:
+        return is_assignee(c, d["doc_id"])
+    if d["status"] == "awaiting_second_approval":
+        return (review.task(con, d["doc_id"]) or {}).get("first_approver") != c.user_id
+    return False
+
+
+def may_enter_text(c, d):
+    return d["status"] in review.IN_REVIEW + ("processed",) and (
+        can(c.role, "enter_page_text") or (c.role == "reviewer" and is_assignee(c, d["doc_id"])))
 
 
 @app.post("/api/documents/{doc_id}/link")
@@ -574,7 +610,7 @@ def page_content(doc_id: str, n: int, c: Ctx = Depends(ctx), reveal: bool = Quer
     Personal data is masked unless the user has view_pii and asks to reveal it (audited)."""
     d, r = _page(c, doc_id, n, "view_page")
     if reveal:
-        c.require("view_pii", f"doc:{doc_id}")
+        require_pii(c, d)
     audit(con, c.user_id, c.org_id, "reveal_pii" if reveal else "view_page", f"doc:{doc_id}", "allowed", {"page": n})
     text, machine = r["text"] or "", r["machine_text"] if r["manual_by"] else None
     words = json.loads(r["words"] or "[]")
@@ -596,11 +632,11 @@ def page_content(doc_id: str, n: int, c: Ctx = Depends(ctx), reveal: bool = Quer
 def page_picture_link(doc_id: str, n: int, c: Ctx = Depends(ctx), reveal: bool = Query(False)):
     """A 60-second link to the page picture (upright, viewer size). Personal data is blacked out on it unless the
     user has view_pii and asks to reveal it. The redaction is done by this server, so it also applies with S3."""
-    _, r = _page(c, doc_id, n, "view_page")
+    d, r = _page(c, doc_id, n, "view_page")
     if not r["image_key"]:
         raise HTTPException(404, "no page picture")
     if reveal:
-        c.require("view_pii", f"doc:{doc_id}")
+        require_pii(c, d)
         audit(con, c.user_id, c.org_id, "reveal_pii", f"doc:{doc_id}", "allowed", {"page": n, "what": "picture"})
     purpose = "pgr" if reveal else "pg"
     tok = security.sign_link(SECRET, purpose, f"{doc_id}:{n}", c.org_id, storage.DOWNLOAD_SECONDS)
@@ -633,8 +669,10 @@ class PageText(BaseModel):
 @app.put("/api/documents/{doc_id}/pages/{n}/text")
 def enter_page_text(doc_id: str, n: int, body: PageText, c: Ctx = Depends(ctx)):
     """Manual fallback: a person types what the page says. The machine text is kept; who, when and why are recorded."""
-    c.require("enter_page_text", f"doc:{doc_id}")
     d, r = _page(c, doc_id, n, "enter_page_text")
+    if not may_enter_text(c, d):
+        audit(con, c.user_id, c.org_id, "enter_page_text", f"doc:{doc_id}", "denied", {"role": c.role, "status": d["status"]})
+        raise HTTPException(403, "you cannot type text for this document now")
     if r["method"] == "pdf_text_layer":
         raise HTTPException(409, "this page has the PDF's own text; there is nothing to type")
     text, now = body.text.strip(), security.iso()
@@ -651,7 +689,175 @@ def enter_page_text(doc_id: str, n: int, body: PageText, c: Ctx = Depends(ctx)):
            "reason": body.reason.strip()[:200]})
     if con.execute("SELECT 1 FROM extractions WHERE doc_id=?", (doc_id,)).fetchone():
         pipeline.reextract(con, doc_id, c.org_id, EXTRACTOR)          # fields and checks now use the typed text
+        review.reapply_corrections(con, doc_id, c.org_id)             # a reviewer's corrections still win
     return page_content(doc_id, n, c)
+
+
+# ------------------------------------------------------------------ human review (phase 6)
+class Assign(BaseModel):
+    assignee: str = Field(min_length=1, max_length=64)
+
+
+class Correction(BaseModel):
+    value: str = Field("", max_length=200)
+    reason: str = Field(min_length=3, max_length=200)
+
+
+class Decision(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+class Rejection(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def _review_call(fn, *args):
+    try:
+        return fn(*args)
+    except review.ReviewError as e:
+        raise HTTPException(e.status, {"message": e.message, **(e.detail or {})} if e.detail else e.message)
+
+
+def review_view(c, d, names):
+    t = review.task(con, d["doc_id"]) or {}
+    blocking, warnings = review.open_problems(con, d["doc_id"])
+    st = d["status"]
+    mine = c.role == "reviewer" and t.get("assignee") == c.user_id
+    second_ok = (st == "awaiting_second_approval" and can(c.role, "second_approve") and t.get("first_approver") != c.user_id)
+    return {
+        "assignee": t.get("assignee"), "assignee_name": names.get(t.get("assignee"), None),
+        "first_approver_name": names.get(t.get("first_approver")), "first_approved_at": t.get("first_approved_at"),
+        "second_reasons": json.loads(t.get("second_reasons") or "[]") if t.get("first_approver")
+        else review.second_approval_reasons(con, d["doc_id"]),
+        "blocking": [{"flag": f, "text": FLAG_TEXT.get(f, f)} for f in blocking],
+        "warnings": [{"flag": f, "text": FLAG_TEXT.get(f, f)} for f in warnings],
+        "can_assign": can(c.role, "assign_reviews") and st in review.IN_REVIEW,
+        "can_correct": mine and st in review.IN_REVIEW,
+        "can_approve": (mine and st in review.IN_REVIEW) or second_ok,
+        "can_reject": (mine and st in review.IN_REVIEW) or second_ok,
+        "stage": "second" if st == "awaiting_second_approval" else "first" if st in review.IN_REVIEW else "done",
+        "history": review.history(con, d["doc_id"], names),
+    }
+
+
+@app.get("/api/review/queue")
+def review_queue(c: Ctx = Depends(ctx), status: str = Query("open", pattern="^(open|needs_review|ready|awaiting_second_approval|completed|review_rejected|all)$"),
+                 reason: str = Query("", max_length=60), older_than_hours: int = Query(0, ge=0, le=24 * 365),
+                 assignee: str = Query("", max_length=64)):
+    """Documents for review, oldest first, filtered by status, reason (a flag) and age. Reviewers see what is assigned
+    to them and what waits for a second approval; managers see everything in their organisation."""
+    c.require("view_review_queue", "review_queue")
+    states = {"open": review.REVIEW_STATES, "all": review.REVIEW_STATES + ("completed", "review_rejected")}.get(status, (status,))
+    sql = f"""SELECT d.*, e.flags, e.needs_review, t.assignee, t.first_approver FROM documents d
+              JOIN extractions e ON e.doc_id=d.doc_id LEFT JOIN review_tasks t ON t.doc_id=d.doc_id
+              WHERE d.org_id=? AND d.status IN ({",".join("?" * len(states))})"""
+    args = [c.org_id, *states]
+    if c.role == "reviewer":
+        sql += " AND (t.assignee=? OR (d.status='awaiting_second_approval' AND COALESCE(t.first_approver,'')<>?))"
+        args += [c.user_id, c.user_id]
+    if assignee == "unassigned":
+        sql += " AND t.assignee IS NULL"
+    elif assignee == "me":
+        sql += " AND t.assignee=?"
+        args.append(c.user_id)
+    elif assignee:
+        sql += " AND t.assignee=?"
+        args.append(assignee)
+    if older_than_hours:
+        sql += " AND d.created_at <= ?"
+        args.append(security.iso(datetime.now(timezone.utc) - timedelta(hours=older_than_hours)))
+    rows = con.execute(sql + " ORDER BY d.created_at, d.doc_id", args).fetchall()
+    names, now = user_names(), datetime.now(timezone.utc)
+    out, reasons = [], {}
+    for r in rows:
+        flags = [f for f in json.loads(r["flags"] or "[]") if f not in extract.INFO_FLAGS]
+        for f in flags:
+            reasons[f] = reasons.get(f, 0) + 1
+        if reason and reason not in flags:
+            continue
+        vals = {x["name"]: x["value"] for x in con.execute(
+            "SELECT name, value FROM fields WHERE doc_id=? AND name IN ('supplier_name','total','currency','invoice_number')",
+            (r["doc_id"],))}
+        created = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
+        out.append({"doc_id": r["doc_id"], "original_name": r["original_name"], "status": r["status"],
+                    "supplier": vals.get("supplier_name"), "invoice_number": vals.get("invoice_number"),
+                    "total": vals.get("total"), "currency": vals.get("currency"),
+                    "reasons": [{"flag": f, "text": FLAG_TEXT.get(f, f), "blocking": extract.is_blocking(f)} for f in flags],
+                    "age_hours": round((now - created).total_seconds() / 3600, 1), "created_at": r["created_at"],
+                    "assignee": r["assignee"], "assignee_name": names.get(r["assignee"]),
+                    "first_approver_name": names.get(r["first_approver"])})
+    audit(con, c.user_id, c.org_id, "view_review_queue", "review_queue", "allowed", {"status": status, "count": len(out)})
+    return {"items": out, "reasons": [{"flag": f, "text": FLAG_TEXT.get(f, f), "count": n} for f, n in sorted(reasons.items())],
+            "can_assign": can(c.role, "assign_reviews")}
+
+
+@app.get("/api/review/reviewers")
+def reviewers(c: Ctx = Depends(ctx)):
+    c.require("assign_reviews", "reviewers")
+    return [{"user_id": r["user_id"], "name": r["name"]} for r in con.execute(
+        "SELECT u.user_id, u.name FROM memberships m JOIN users u ON u.user_id=m.user_id WHERE m.org_id=? AND m.role='reviewer' "
+        "AND m.status='active' AND u.status='active' ORDER BY u.name", (c.org_id,))]
+
+
+@app.post("/api/review/{doc_id}/assign")
+def assign_review(doc_id: str, body: Assign, c: Ctx = Depends(ctx)):
+    c.require("assign_reviews", f"doc:{doc_id}")
+    d = c.document(doc_id, "assign_review")
+    _review_call(review.assign, con, d, body.assignee, c.user_id)
+    audit(con, c.user_id, c.org_id, "assign_review", f"doc:{doc_id}", "allowed", {"assignee": body.assignee})
+    return document(doc_id, c)
+
+
+@app.put("/api/review/{doc_id}/fields/{name}")
+def correct_field(doc_id: str, name: str, body: Correction, c: Ctx = Depends(ctx)):
+    """The assigned reviewer corrects one value, with a reason. The audit log records the field and reason; the old and
+    new values are kept in the review history, which only people who may see the record can read."""
+    c.require("review", f"doc:{doc_id}")
+    d = c.document(doc_id, "correct_field")
+    res = _review_call(review.correct, con, d, c.user_id, user_names().get(c.user_id, c.user_id), name, body.value,
+                       body.reason.strip())
+    audit(con, c.user_id, c.org_id, "correct_field", f"doc:{doc_id}", "allowed", {"field": name, "reason": body.reason.strip()})
+    return {"correction": res, "document": document(doc_id, c)}
+
+
+@app.post("/api/review/{doc_id}/approve")
+def approve_review(doc_id: str, body: Decision, c: Ctx = Depends(ctx)):
+    d = c.document(doc_id, "approve")
+    if not (can(c.role, "review") or can(c.role, "second_approve")):
+        c.require("review", f"doc:{doc_id}")
+    first = d["status"] in review.IN_REVIEW
+    try:
+        status = review.approve(con, d, c.user_id, c.role, body.note)
+    except review.ReviewError as e:
+        audit(con, c.user_id, c.org_id, "approve", f"doc:{doc_id}", "denied", {"why": e.message})
+        raise HTTPException(e.status, {"message": e.message, **(e.detail or {})} if e.detail else e.message)
+    audit(con, c.user_id, c.org_id, "approve" if first else "second_approve", f"doc:{doc_id}", "allowed", {"status": status})
+    return document(doc_id, c)
+
+
+@app.post("/api/review/{doc_id}/reject")
+def reject_review(doc_id: str, body: Rejection, c: Ctx = Depends(ctx)):
+    d = c.document(doc_id, "reject")
+    if not (can(c.role, "review") or can(c.role, "second_approve")):
+        c.require("review", f"doc:{doc_id}")
+    _review_call(review.reject, con, d, c.user_id, c.role, body.reason.strip())
+    audit(con, c.user_id, c.org_id, "reject", f"doc:{doc_id}", "allowed", {"reason": body.reason.strip()[:200]})
+    return document(doc_id, c)
+
+
+@app.get("/api/records")
+def approved_records(c: Ctx = Depends(ctx), q: str = Query("", max_length=100)):
+    """The downstream feed: approved ("completed") invoice records only. Nothing unapproved ever leaves through here."""
+    c.require("search_approved", "records")
+    rows = con.execute("SELECT * FROM documents WHERE org_id=? AND status='completed' ORDER BY updated_at DESC", (c.org_id,))
+    out = []
+    for d in rows:
+        vals = {r["name"]: r["value"] for r in con.execute("SELECT name, value FROM fields WHERE doc_id=?", (d["doc_id"],))}
+        if q and q.lower() not in " ".join(str(v) for v in vals.values() if v).lower():
+            continue
+        out.append({"doc_id": d["doc_id"], "approved_at": d["updated_at"], **{n: vals.get(n) for n in extract.FIELDS}})
+    audit(con, c.user_id, c.org_id, "search_approved", "records", "allowed", {"count": len(out)})
+    return {"items": out}
 
 
 # ------------------------------------------------------------------ admin
