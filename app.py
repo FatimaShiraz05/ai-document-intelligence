@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field
 
 from docintel import (
+    analytics,
     db,
     extract,
     firebase_auth,
@@ -36,6 +37,7 @@ from docintel import (
     pipeline,
     queues,
     review,
+    search,
     security,
     storage,
     validation,
@@ -79,6 +81,22 @@ def make_queue():
 QUEUE = make_queue()
 FAULTS_ALLOWED = ENV == "demo"
 OCR = ocr.make_engine()
+WAREHOUSE_CFG = ROOT / "config" / "snowflake.json"
+
+
+def make_warehouse():
+    """DOCINTEL_WAREHOUSE=snowflake reads the real secure views; otherwise the local mirror runs the same views."""
+    if os.environ.get("DOCINTEL_WAREHOUSE") == "snowflake":
+        from docintel.warehouse import SnowflakeWarehouse
+        cfg = json.loads(WAREHOUSE_CFG.read_text())
+        cfg.setdefault("reader_key_file", str(ROOT / "config" / "snowflake_reader.p8"))
+        return SnowflakeWarehouse(cfg)
+    from docintel.warehouse import LocalWarehouse
+    return LocalWarehouse(con)
+
+
+WAREHOUSE = make_warehouse()
+search.rebuild_missing(con)                                  # approved documents from before search existed
 EXTRACTOR = extract.ClaudeExtractor() if os.environ.get("DOCINTEL_EXTRACTOR") == "claude" else None   # default: rules
 WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED, ocr=OCR,
                          extractor=EXTRACTOR)
@@ -858,6 +876,64 @@ def approved_records(c: Ctx = Depends(ctx), q: str = Query("", max_length=100)):
         out.append({"doc_id": d["doc_id"], "approved_at": d["updated_at"], **{n: vals.get(n) for n in extract.FIELDS}})
     audit(con, c.user_id, c.org_id, "search_approved", "records", "allowed", {"count": len(out)})
     return {"items": out}
+
+
+# ------------------------------------------------------------------ search and analytics (phase 7)
+DATE_Q = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+
+
+@app.get("/api/search")
+def search_documents(c: Ctx = Depends(ctx), q: str = Query("", max_length=200), date_from: str = DATE_Q, date_to: str = DATE_Q):
+    """Keyword search over approved invoices of this organisation. Each result names the pages that matched, with a
+    snippet; personal data is masked in the index. The audit log records how many terms and results, not the words."""
+    c.require("search_approved", "search")
+    hits = search.search(con, c.org_id, q, date_from, date_to)
+    out = []
+    for h in hits:
+        d = dict(con.execute("SELECT * FROM documents WHERE doc_id=?", (h["doc_id"],)).fetchone())
+        vals = {r["name"]: r["value"] for r in con.execute("SELECT name, value FROM fields WHERE doc_id=?", (h["doc_id"],))}
+        out.append({**h, "original_name": d["original_name"], "approved_at": d["updated_at"],
+                    "can_open_pages": may_open(c, d), **{n: vals.get(n) for n in extract.FIELDS}})
+    audit(con, c.user_id, c.org_id, "search", "search", "allowed",
+          {"terms": len(search.to_match(q).split('" "')) if search.to_match(q) else 0, "results": len(out)})
+    return {"items": out, "query": search.to_match(q)}
+
+
+@app.get("/api/analytics")
+def analytics_summary(c: Ctx = Depends(ctx), date_from: str = DATE_Q, date_to: str = DATE_Q):
+    """Aggregate processing and review metrics (definitions included). Analysts get counts, rates and timings only."""
+    c.require("view_analytics", "analytics")
+    out = analytics.summary(con, c.org_id, amounts=c.role != "analyst", date_from=date_from, date_to=date_to)
+    audit(con, c.user_id, c.org_id, "view_analytics", "analytics", "allowed", {})
+    return out
+
+
+@app.get("/api/analytics/warehouse")
+def analytics_warehouse(c: Ctx = Depends(ctx)):
+    """The same numbers from the warehouse's curated views, checked against the app's own (they must reconcile)."""
+    c.require("view_analytics", "warehouse")
+    try:
+        k = WAREHOUSE.kpis(c.org_id)
+    except Exception as e:                                  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:200], "info": WAREHOUSE.info()}
+    appr = analytics.facts(con, c.org_id, approved_only=True)
+    expect = {"approved": len(appr), "corrected": sum(1 for f in appr if f["corrections"]),
+              "second_approvals": sum(f["second_approval"] for f in appr), "scanned": sum(f["scanned"] for f in appr)}
+    got = {n: k["summary"].get(n) or 0 for n in expect}
+    if c.role == "analyst":
+        k["totals"] = [{"currency": t["currency"], "approved": t["approved"]} for t in k["totals"]]
+    return {"ok": True, "info": WAREHOUSE.info(), "kpis": k, "reconciled": got == expect, "app": expect, "warehouse": got}
+
+
+@app.get("/api/analytics/export.csv")
+def analytics_csv(c: Ctx = Depends(ctx), date_from: str = DATE_Q, date_to: str = DATE_Q):
+    """Daily counts as CSV (no names or values). Every export is audited."""
+    c.require("view_analytics", "analytics_export")
+    s_ = analytics.summary(con, c.org_id, amounts=False, date_from=date_from, date_to=date_to)
+    lines = ["day,received,approved"] + [f'{d["day"]},{d["received"]},{d["approved"]}' for d in s_["daily"]]
+    audit(con, c.user_id, c.org_id, "export_analytics", "analytics", "allowed", {"rows": len(s_["daily"])})
+    return Response("\n".join(lines) + "\n", media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="docintel-daily.csv"'})
 
 
 # ------------------------------------------------------------------ admin

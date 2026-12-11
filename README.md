@@ -39,6 +39,38 @@ The upload works the same way for local disk and for Amazon S3:
 | Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
 | Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
 
+## Phase 7: search, analytics and the warehouse
+
+**Search** (`/search`, `GET /api/search`; org admin, reviewer, compliance manager, viewer)
+- Keyword search (SQLite FTS5) over **approved** invoices only: one index row per page plus one for the approved values.
+  A document is indexed when it is approved and removed when it is rejected; every query also re-checks that the
+  document is still approved and in the caller's organisation, so a stale index row can never leak.
+- Personal data is masked **before** indexing: an IC, bank, phone or email cannot be found by searching for it and never
+  appears in a snippet. Typed words are turned into quoted terms, so search operators are plain text.
+- Each result lists the pages that matched, with a highlighted snippet and a link that opens that page in the viewer.
+  The audit log records the number of terms and results, not the words.
+- Semantic search is deliberately **not** added yet. The guide says to add it only once access filtering is designed for
+  both the index and the query; Cortex Search would need the same organisation and approval filters verified first.
+
+**Analytics** (`/analytics`, `GET /api/analytics`, `/api/analytics/export.csv`; org admin, compliance manager, analyst)
+- Code computes every metric from one "fact" row per document: received, approved, rejected, waiting, straight-through
+  rate (no review reason and no correction), correction rate, rejection rate, second-approval rate, processing and
+  review time (average, median, p90), review reasons and corrections by field, by day. Definitions are returned with the
+  numbers and shown on hover.
+- Analysts get counts, rates and timings only. Managers also see the total approved value per currency.
+
+**Warehouse** (`snowflake/`, `docintel/warehouse.py`, `tools/snowflake_load.py`)
+- Only approved metadata leaves the app: ids, dates, counts, timings, currency and total. No file names, supplier
+  names, page text or personal data (tested).
+- `01_setup.sql`: XSMALL warehouse with a **3-credit monthly cap that suspends it**, RAW / CURATED / MONITOR schemas,
+  a loader role that can only write RAW and a reader role that can only read CURATED **secure views**, both key-pair users.
+- `03_curated_views.sql`: the KPI views. The app runs **the same SQL** on a local mirror, and the analytics page shows
+  whether the warehouse numbers match the app's own (they must reconcile; tested).
+- `DOCINTEL_WAREHOUSE=snowflake` reads the real views as the reader role; the adapter refuses any query without an
+  organisation filter. Loads are a full refresh per organisation in one transaction (repeatable; a bad row loads nothing).
+- Going live needs a Snowflake account (the owner signs in and runs the SQL): `python tools/snowflake_keys.py`, paste the
+  public keys into `01_setup.sql`, run it, `python tools/snowflake_load.py`, then `03` and `04`.
+
 ## Phase 6: human review and approval
 
 Every invoice needs a person's approval before anything downstream may use it ([docintel/review.py](docintel/review.py)).
@@ -174,7 +206,7 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-193 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+200 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
@@ -204,7 +236,7 @@ append-only history; queue filters; and corrections surviving re-typed page text
 4. OCR with page-level evidence (done)
 5. Field extraction, PII detection and masking, rule checks (done)
 6. Human review and approval with history (done)
-7. Search, analytics and Snowflake
+7. Search, analytics and Snowflake (done; Snowflake views tested locally, live load needs the account)
 8. Security tests, staging deployment, demo and README
 
 This is document assistance. It does not certify compliance or make legal, tax or payment decisions.

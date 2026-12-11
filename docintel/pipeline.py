@@ -341,13 +341,13 @@ def save_record(con, doc, record, now):
     con.execute("DELETE FROM pii_findings WHERE doc_id=?", (d,))
     cls = record["classification"]
     con.execute("""INSERT INTO extractions (doc_id, org_id, pipeline_version, doc_type, doc_type_score, extractor,
-                   extractor_version, needs_review, flags, checks, line_items, classification, versions, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   extractor_version, needs_review, flags, checks, line_items, classification, versions, created_at,
+                   initial_flags) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (d, doc["org_id"], PIPELINE_VERSION, cls["doc_type"], cls["score"], record["extractor"],
                  record["extractor_version"], int(record["needs_review"]), json.dumps(record["flags"]),
                  json.dumps(record["checks"]), json.dumps(record["line_items"]), json.dumps(cls),
                  json.dumps({**record["versions"], "disagreements": record["disagreements"],
-                             "ungrounded": record["ungrounded"]}), now))
+                             "ungrounded": record["ungrounded"]}), now, json.dumps(record["flags"])))
     con.executemany("""INSERT INTO fields (doc_id, org_id, name, value, printed, page, box, confidence, source, extra)
                        VALUES (?,?,?,?,?,?,?,?,?,?)""",
                     [(d, doc["org_id"], n, r["value"], r["printed"], r["page"], json.dumps(r["box"]) if r["box"] else None,

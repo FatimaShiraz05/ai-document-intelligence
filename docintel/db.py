@@ -74,6 +74,10 @@ CREATE TRIGGER IF NOT EXISTS decisions_no_update BEFORE UPDATE ON review_decisio
 CREATE TRIGGER IF NOT EXISTS decisions_no_delete BEFORE DELETE ON review_decisions
     BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
 
+-- Phase 7: keyword index of approved documents (personal data masked before indexing).
+CREATE VIRTUAL TABLE IF NOT EXISTS search_pages USING fts5(doc_id UNINDEXED, org_id UNINDEXED, page UNINDEXED, body,
+    tokenize = 'unicode61');
+
 CREATE TABLE IF NOT EXISTS audit_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT, org_id TEXT,
     action TEXT NOT NULL, resource TEXT, outcome TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_org_ts ON audit_events (org_id, ts);
@@ -110,6 +114,7 @@ ADDED_COLUMNS = {
                      ("engine", "TEXT"), ("image_key", "TEXT"), ("machine_text", "TEXT"), ("manual_by", "TEXT"),
                      ("manual_at", "TEXT"), ("manual_reason", "TEXT")],
     "processing_jobs": [("ocr_ref", "TEXT")],
+    "extractions": [("initial_flags", "TEXT")],                     # flags as extracted, before any correction
 }
 
 

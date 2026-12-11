@@ -18,7 +18,7 @@ Flow of a document after extraction (statuses on documents.status):
 """
 import json
 
-from . import extract, pipeline, security
+from . import extract, pipeline, search, security
 
 IN_REVIEW = ("needs_review", "ready")
 REVIEW_STATES = IN_REVIEW + ("awaiting_second_approval",)
@@ -185,6 +185,7 @@ def approve(con, doc, user_id, role, note=""):
             con.execute("UPDATE documents SET status=?, updated_at=? WHERE doc_id=?", (status, now, doc["doc_id"]))
             _decide(con, doc, user_id, "approved", note or None,
                     {"warnings": warnings, "second_approval_needed": reasons}, now)
+            search.index_document(con, doc["doc_id"])          # indexes only if now approved
         return status
     if doc["status"] == "awaiting_second_approval":
         if role not in ("reviewer", "compliance_manager"):
@@ -194,6 +195,7 @@ def approve(con, doc, user_id, role, note=""):
         with con:
             con.execute("UPDATE documents SET status='completed', updated_at=? WHERE doc_id=?", (now, doc["doc_id"]))
             _decide(con, doc, user_id, "second_approved", note or None, {}, now)
+            search.index_document(con, doc["doc_id"])
         return "completed"
     raise ReviewError(409, "this document is not waiting for an approval")
 
@@ -211,6 +213,7 @@ def reject(con, doc, user_id, role, reason):
     now = security.iso()
     with con:
         con.execute("UPDATE documents SET status='review_rejected', updated_at=? WHERE doc_id=?", (now, doc["doc_id"]))
+        search.unindex(con, doc["doc_id"])
         _decide(con, doc, user_id, "rejected", reason, {"at_status": doc["status"]}, now)
     return "review_rejected"
 

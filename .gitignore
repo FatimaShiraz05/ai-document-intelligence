@@ -10,3 +10,6 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 *.tsbuildinfo
+config/snowflake.json
+config/*.p8
+config/*.pub

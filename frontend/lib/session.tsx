@@ -11,6 +11,8 @@ export const NAV: [string, string, string | string[]][] = [
   ["upload", "Upload center", "upload"],
   ["documents", "Document register", "view_register"],
   ["review", "Review queue", "view_review_queue"],
+  ["search", "Search", "search_approved"],
+  ["analytics", "Analytics", "view_analytics"],
   ["processing", "Processing status", "view_jobs"],
   ["integrations", "Integrations", "view_integrations"],
   ["audit", "Security & audit", "view_audit"],
