@@ -85,3 +85,18 @@ dl.facts dt{color:var(--muted)} dl.facts dd{margin:0;word-break:break-word}
 button.tile{text-align:left;color:var(--ink);cursor:pointer;font:inherit}
 button.tile.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
 .timeline td{padding:5px 6px}
+.viewer{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;margin-top:12px}
+@media (max-width:900px){.viewer{grid-template-columns:1fr}}
+.pagepic{position:relative;line-height:0;border:1px solid var(--line);background:#fff}
+.pagepic img{width:100%;height:auto;display:block}
+.wbox{position:absolute;box-sizing:border-box;border-radius:2px;line-height:normal}
+.wbox.word{border:1px solid rgba(44,89,200,.35)}
+.wbox.unsure{background:rgba(242,160,30,.28);border:1px solid rgba(143,91,0,.8)}
+.wbox.hit{background:rgba(44,89,200,.22);border:2px solid #2c59c8}
+.ocrwords{line-height:1.9;font-size:14px;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.ocrwords span.unsure{background:var(--warnbg);color:var(--warn);border-radius:3px}
+.ocrwords span.hit{outline:2px solid var(--accent);border-radius:3px}
+.ocrwords span.on{background:var(--neubg);border-radius:3px}
+.flags{margin:6px 0 0;padding-left:18px;font-size:14px}
+.btnlink{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}
+.btnlink.off{pointer-events:none;opacity:.45}

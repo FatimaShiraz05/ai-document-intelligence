@@ -5,7 +5,8 @@ call or a duplicate queue message can never create a second job or a second set 
 
 Worker steps for one message:
   1. claim the job (atomic UPDATE; only a queued/retrying job, or one whose worker's lease ran out);
-  2. run the stages, timing each one;
+  2. run the stages, timing each one: fetch (fingerprint check), text_layer (digital PDF text and word boxes),
+     ocr (page pictures for the viewer; OCR only for pages without a text layer), finalize;
   3. write the results AND mark the job done in one transaction, only if this worker still holds the job.
 Errors are sorted into categories with fixed, safe messages (never exception text, file names or contents):
   transient  (storage unavailable, timeout)  -> message comes back after a back-off; after the last attempt the job
@@ -15,6 +16,7 @@ An org admin can retry a failed or dead job; the same job id is reused, so resul
 """
 import hashlib
 import io
+import json
 import logging
 import socket
 import time
@@ -22,10 +24,12 @@ import uuid
 
 import pypdf
 
+from . import ocr as ocrmod
 from . import security, validation
 
-PIPELINE_VERSION = "p3-text-layer-1"
-STAGES = ("fetch", "text_layer", "finalize")
+PIPELINE_VERSION = "p4-ocr-1"
+STAGES = ("fetch", "text_layer", "ocr", "finalize")
+MANUAL_METHODS = ("unreadable", "ocr_unavailable")          # pages a person must read and type
 MAX_ATTEMPTS = 3
 LEASE_SECONDS = 120
 log = logging.getLogger("docintel.worker")
@@ -71,8 +75,9 @@ def take_fault(con, kind):
 
 
 class Worker:
-    def __init__(self, con, store, queue, backoff=(5, 20), faults=False, worker_id=None):
+    def __init__(self, con, store, queue, backoff=(5, 20), faults=False, worker_id=None, ocr=None):
         self.con, self.store, self.queue, self.backoff, self.faults = con, store, queue, backoff, faults
+        self.ocr = ocr                                       # an engine from docintel.ocr, or None (manual fallback)
         self.worker_id = worker_id or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 
     # ------------------------------------------------------------ queue loop
@@ -125,7 +130,8 @@ class Worker:
         pages = None
         try:
             data = self._stage(job, "fetch", lambda: self._fetch(doc))
-            pages = self._stage(job, "text_layer", lambda: self._text_layer(doc, data))
+            layer = self._stage(job, "text_layer", lambda: self._text_layer(doc, data))
+            pages = self._stage(job, "ocr", lambda: self._ocr(job, doc, data, layer))
             self._stage(job, "finalize", lambda: self._finalize(job, doc, pages))
             return "done"
         except JobError as e:
@@ -173,15 +179,58 @@ class Worker:
         return data
 
     def _text_layer(self, doc, data):
-        """Text a digital PDF already contains, per page. Scans have none; OCR arrives in phase 4."""
+        """Text and word boxes a digital PDF already contains, per page. None for pages (or files) without one."""
         if doc["mime"] != "application/pdf":
-            return [(i + 1, "needs_ocr", "") for i in range(doc["pages"])]
+            return [None] * doc["pages"]
         try:
-            reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
-            texts = [(p.extract_text() or "").strip() for p in reader.pages]
+            pages = ocrmod.pdf_text_pages(data)
+            pypdf.PdfReader(io.BytesIO(data), strict=False)  # second, independent parser must also accept it
         except Exception:                                    # noqa: BLE001
             raise JobError("unreadable_document")
-        return [(i + 1, "pdf_text_layer" if t else "needs_ocr", t) for i, t in enumerate(texts)]
+        return [(t, w) if t else None for t, w in pages]
+
+    def _ocr(self, job, doc, data, layer):
+        """Every page becomes a PageResult with an upright picture for the viewer; OCR only where there is no text layer."""
+        try:
+            images = ocrmod.page_images(doc["mime"], data)
+        except Exception:                                    # noqa: BLE001
+            raise JobError("unreadable_document")
+        need = [i for i, x in enumerate(layer) if x is None]
+        results = {}
+        try:
+            if need and isinstance(self.ocr, ocrmod.TextractOCR) and doc["mime"] == "application/pdf" \
+                    and len(images) > 1 and getattr(self.store, "bucket", None):
+                results = self._textract_async(job, doc, images, need)
+            for i, img in enumerate(images):
+                n = i + 1
+                if layer[i] is not None:
+                    text, words = layer[i]
+                    results[n] = ocrmod.PageResult(n, "pdf_text_layer", text, words, 100.0, [], 0, "pdf", img)
+                elif n not in results:
+                    results[n] = self.ocr.page(n, img) if self.ocr else \
+                        ocrmod.PageResult(n, "ocr_unavailable", flags=["ocr_unavailable"], image=img)
+        except ocrmod.OcrError as e:
+            raise JobError(e.category)
+        pages = [results[n] for n in sorted(results)]
+        for p in pages:                                      # pictures first; results point at them only on finalize
+            key = f"{doc['object_key'].rsplit('/', 1)[0]}/pages/{p.page}.png"
+            try:
+                self.store.put(key, ocrmod.view_picture(p.image), "image/png")
+            except Exception:                                # noqa: BLE001
+                raise JobError("storage_unavailable")
+            p.image_key = key
+        return pages
+
+    def _textract_async(self, job, doc, images, need):
+        """Start (or resume) one Textract job for the whole PDF; the Textract job id survives retries."""
+        ref = job.get("ocr_ref")
+        if not ref:
+            ref = self.ocr.start(self.store.bucket, doc["object_key"], job["job_id"])
+            with self.con:
+                self.con.execute("UPDATE processing_jobs SET ocr_ref=? WHERE job_id=?", (ref, job["job_id"]))
+        blocks = self.ocr.wait(ref)
+        found = self.ocr.pages_from_blocks(blocks, images)
+        return {p.page: p for p in found if p.page - 1 in need}
 
     def _finalize(self, job, doc, pages):
         now = security.iso()
@@ -193,12 +242,17 @@ class Worker:
                 raise JobError("internal")
             self.con.execute("DELETE FROM page_outputs WHERE doc_id=?", (doc["doc_id"],))
             self.con.executemany(
-                "INSERT INTO page_outputs (doc_id, org_id, page, method, text, char_count, pipeline_version, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                [(doc["doc_id"], doc["org_id"], n, m, t, len(t), PIPELINE_VERSION, now) for n, m, t in pages])
+                """INSERT INTO page_outputs (doc_id, org_id, page, method, text, char_count, pipeline_version, created_at,
+                   confidence, flags, words, rotation, engine, image_key, machine_text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [(doc["doc_id"], doc["org_id"], p.page, p.method, p.text, len(p.text), PIPELINE_VERSION, now, p.confidence,
+                  json.dumps(p.flags), json.dumps(p.words, separators=(",", ":")), p.rotation, p.engine, p.image_key, p.text)
+                 for p in pages])
             self.con.execute("UPDATE documents SET status='processed', updated_at=? WHERE doc_id=?", (now, doc["doc_id"]))
         security.audit(self.con, "worker", doc["org_id"], "job_succeeded", f"doc:{doc['doc_id']}", "allowed",
                        {"job_id": job["job_id"], "attempt": job["attempts"], "pages": len(pages),
-                        "pages_needing_ocr": sum(m == "needs_ocr" for _, m, _ in pages)})
+                        "pages_ocr": sum(p.method.startswith("ocr_") for p in pages),
+                        "pages_need_person": sum(p.method in MANUAL_METHODS for p in pages),
+                        "flags": sorted({f for p in pages for f in p.flags})})
 
     # ------------------------------------------------------------ failure
     def _fail(self, job, doc, category, transient):

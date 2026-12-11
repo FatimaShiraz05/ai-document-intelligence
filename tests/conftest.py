@@ -42,6 +42,9 @@ class As:
     def post(self, url, **kw):
         return self.c.post(url, headers=self.h, **kw)
 
+    def put(self, url, **kw):
+        return self.c.put(url, headers=self.h, **kw)
+
     def delete(self, url, **kw):
         return self.c.delete(url, headers=self.h, **kw)
 

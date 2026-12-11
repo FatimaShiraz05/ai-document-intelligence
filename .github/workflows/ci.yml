@@ -14,6 +14,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements-dev.txt
+      - name: Install Tesseract OCR (the OCR tests must run here, not be skipped)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr && tesseract --version
       - run: ruff check . --select E9,F,I
       - name: Test pack is reproducible
         run: |

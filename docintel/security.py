@@ -26,6 +26,7 @@ PERMISSIONS = {
     "view_jobs": {"platform_admin", "org_admin", "compliance_manager"},
     "retry_jobs": {"platform_admin", "org_admin"},
     "simulate_faults": {"platform_admin"},                              # demo environment only
+    "enter_page_text": {"compliance_manager", "org_admin"},             # manual fallback; reviewers get it with assignments (phase 6)
 }
 SEE_ALL_DOCUMENTS = {"reviewer", "compliance_manager", "org_admin"}     # in their own organisation only
 OPEN_ANY_FILE = {"compliance_manager", "org_admin"}                      # reviewers: assigned documents (phase 6)

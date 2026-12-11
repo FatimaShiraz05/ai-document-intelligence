@@ -67,14 +67,22 @@ function Doc({ id }: { id: string }) {
             ))}</tbody></table>
           {d.pages_out.length > 0 && <>
             <h3>Pages</h3>
-            <table><tbody>{d.pages_out.map((p: any) => (
-              <tr key={p.page}><td>Page {p.page}</td>
-                <td>{p.method === "pdf_text_layer" ? `text found in the PDF · ${p.char_count} characters` : "no text layer: a scan, OCR comes in phase 4"}</td></tr>
+            <table><thead><tr><th>Page</th><th>How the text was taken</th><th className="num">Confidence</th><th>Checks</th><th /></tr></thead>
+              <tbody>{d.pages_out.map((p: any) => (
+              <tr key={p.page}><td>{p.page}</td>
+                <td>{{ pdf_text_layer: "from the PDF itself", ocr_tesseract: "OCR (Tesseract)", ocr_textract: "OCR (Textract)",
+                  unreadable: "OCR could not read it", ocr_unavailable: "not read (no OCR)" }[p.method as string] || label(p.method)}
+                  <span className="small muted"> · {p.char_count} characters</span></td>
+                <td className="num">{p.confidence == null ? "–" : Math.round(p.confidence) + "%"}</td>
+                <td>{p.needs_person && !p.manual_by ? <Chip cls="failed">needs a person</Chip>
+                  : p.flags.length ? <span className="small">{p.flags.map((f: string) => label(f)).join(", ")}</span> : <Chip cls="ok">ok</Chip>}</td>
+                <td>{d.can_view_pages && <Link href={`/viewer/?id=${d.doc_id}&page=${p.page}`}>Compare with original</Link>}</td></tr>
             ))}</tbody></table>
+            {!d.can_view_pages && <p className="small muted">Your role sees how each page was read, not its contents.</p>}
           </>}
         </div>
       )}
-      <p className="small muted" style={{ marginTop: 14 }}>The original-page viewer, OCR, fields and review arrive in phases 4 to 6.</p>
+      <p className="small muted" style={{ marginTop: 14 }}>Fields, checks and review arrive in phases 5 and 6.</p>
     </>
   );
 }

@@ -27,7 +27,16 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from docintel import db, firebase_auth, pipeline, queues, security, storage, validation
+from docintel import (
+    db,
+    firebase_auth,
+    ocr,
+    pipeline,
+    queues,
+    security,
+    storage,
+    validation,
+)
 from docintel.security import AuthError, audit, can
 
 ROOT = Path(__file__).resolve().parent
@@ -66,7 +75,8 @@ def make_queue():
 
 QUEUE = make_queue()
 FAULTS_ALLOWED = ENV == "demo"
-WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED)
+OCR = ocr.make_engine()
+WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED, ocr=OCR)
 HAS_FILE = ("stored", "queued", "processing", "processed", "failed", "completed")
 
 
@@ -418,9 +428,19 @@ def document(doc_id: str, c: Ctx = Depends(ctx)):
     out["can_open_file"] = d["status"] in HAS_FILE and may_open(c, d)
     out["history"] = history
     out["job"] = job_view(c, doc_id)
-    out["pages_out"] = rows("SELECT page, method, char_count FROM page_outputs WHERE doc_id=? AND org_id=? ORDER BY page",
-                            doc_id, c.org_id)
+    out["pages_out"] = [page_summary(r, names) for r in con.execute(
+        "SELECT * FROM page_outputs WHERE doc_id=? AND org_id=? ORDER BY page", (doc_id, c.org_id))]
+    out["can_view_pages"] = out["can_open_file"]
+    out["can_enter_text"] = out["can_open_file"] and can(c.role, "enter_page_text")
     return out
+
+
+def page_summary(r, names):
+    """What anyone who may see the register may know about a page: method and quality, not its contents."""
+    return {"page": r["page"], "method": r["method"], "char_count": r["char_count"], "confidence": r["confidence"],
+            "flags": json.loads(r["flags"] or "[]"), "rotation": r["rotation"], "engine": r["engine"],
+            "needs_person": r["method"] in pipeline.MANUAL_METHODS,
+            "manual_by": names.get(r["manual_by"], r["manual_by"]) if r["manual_by"] else None, "manual_at": r["manual_at"]}
 
 
 def may_open(c, d):
@@ -463,6 +483,82 @@ def file_content(doc_id: str, t: str = Query("")):
         "Content-Disposition": f'attachment; filename="{safe}"', "Content-Security-Policy": "sandbox; default-src 'none'"})
 
 
+# ------------------------------------------------------------------ page viewer and manual fallback
+def _page(c, doc_id, n, action):
+    """The page, if this user may see the document's contents (same rule as opening the original file)."""
+    c.require("view_register", f"doc:{doc_id}")
+    d = c.document(doc_id, action)
+    if d["status"] not in HAS_FILE or not may_open(c, d):
+        audit(con, c.user_id, c.org_id, action, f"doc:{doc_id}", "denied", {"role": c.role, "page": n})
+        raise HTTPException(403, "your role cannot see this document's pages")
+    r = con.execute("SELECT * FROM page_outputs WHERE doc_id=? AND org_id=? AND page=?", (doc_id, c.org_id, n)).fetchone()
+    if r is None:
+        raise HTTPException(404, "page not processed")
+    return d, r
+
+
+@app.get("/api/documents/{doc_id}/pages/{n}")
+def page_content(doc_id: str, n: int, c: Ctx = Depends(ctx)):
+    """Extracted text and word boxes (0..1 of the page picture) for side-by-side comparison with the original."""
+    d, r = _page(c, doc_id, n, "view_page")
+    audit(con, c.user_id, c.org_id, "view_page", f"doc:{doc_id}", "allowed", {"page": n})
+    out = page_summary(r, user_names())
+    out.update(text=r["text"] or "", words=json.loads(r["words"] or "[]"), pages=d["pages"],
+               machine_text=r["machine_text"] if r["manual_by"] else None, manual_reason=r["manual_reason"])
+    return out
+
+
+@app.post("/api/documents/{doc_id}/pages/{n}/link")
+def page_picture_link(doc_id: str, n: int, c: Ctx = Depends(ctx)):
+    """A 60-second link to the page picture the worker stored (upright, viewer size)."""
+    _, r = _page(c, doc_id, n, "view_page")
+    if not r["image_key"]:
+        raise HTTPException(404, "no page picture")
+    tok = security.sign_link(SECRET, "pg", f"{doc_id}:{n}", c.org_id, storage.DOWNLOAD_SECONDS)
+    url = STORE.download_url(r["image_key"], f"page-{n}.png", "image/png", f"/api/pages/{doc_id}/{n}?t={tok}")
+    return {"url": url, "expires_in": storage.DOWNLOAD_SECONDS}
+
+
+@app.get("/api/pages/{doc_id}/{n}")
+def page_picture(doc_id: str, n: int, t: str = Query("")):
+    if STORE.kind != "local":
+        raise HTTPException(404)
+    org_id = security.check_link(SECRET, t, "pg", f"{doc_id}:{n}")
+    r = con.execute("SELECT image_key FROM page_outputs WHERE doc_id=? AND org_id=? AND page=?", (doc_id, org_id, n)).fetchone()
+    data = STORE.get(r["image_key"], validation.MAX_BYTES * 4) if r and r["image_key"] else None
+    if data is None:
+        raise HTTPException(404, "page picture not found")
+    return Response(data, media_type="image/png", headers={"Cache-Control": "private, no-store",
+                                                           "Content-Security-Policy": "sandbox; default-src 'none'"})
+
+
+class PageText(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@app.put("/api/documents/{doc_id}/pages/{n}/text")
+def enter_page_text(doc_id: str, n: int, body: PageText, c: Ctx = Depends(ctx)):
+    """Manual fallback: a person types what the page says. The machine text is kept; who, when and why are recorded."""
+    c.require("enter_page_text", f"doc:{doc_id}")
+    d, r = _page(c, doc_id, n, "enter_page_text")
+    if r["method"] == "pdf_text_layer":
+        raise HTTPException(409, "this page has the PDF's own text; there is nothing to type")
+    text, now = body.text.strip(), security.iso()
+    with con:
+        con.execute("""UPDATE page_outputs SET text=?, char_count=?, manual_by=?, manual_at=?, manual_reason=?,
+                       flags=json_insert(COALESCE(flags,'[]'), '$[#]', 'typed_by_person')
+                       WHERE doc_id=? AND page=? AND manual_by IS NULL""",
+                    (text, len(text), c.user_id, now, body.reason.strip(), doc_id, n))
+        if r["manual_by"]:
+            con.execute("UPDATE page_outputs SET text=?, char_count=?, manual_by=?, manual_at=?, manual_reason=? "
+                        "WHERE doc_id=? AND page=?", (text, len(text), c.user_id, now, body.reason.strip(), doc_id, n))
+    audit(con, c.user_id, c.org_id, "enter_page_text", f"doc:{doc_id}", "allowed",
+          {"page": n, "previous_method": r["method"], "chars_before": r["char_count"], "chars_after": len(text),
+           "reason": body.reason.strip()[:200]})
+    return page_content(doc_id, n, c)
+
+
 # ------------------------------------------------------------------ admin
 @app.get("/api/audit")
 def audit_log(c: Ctx = Depends(ctx), page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200),
@@ -492,8 +588,17 @@ def audit_log(c: Ctx = Depends(ctx), page: int = Query(1, ge=1), size: int = Que
 def integrations(c: Ctx = Depends(ctx)):
     c.require("view_integrations", "integrations")
     s = STORE.describe()
-    return {"storage": s, "queue": _queue_stats(), "ocr": {"status": "not connected yet (phase 4)"},
+    return {"storage": s, "queue": _queue_stats(), "ocr": ocr_status(),
             "warehouse": {"status": "not connected yet (phase 7)"}}
+
+
+def ocr_status():
+    if OCR is None:
+        return {"engine": "none", "status": "no OCR engine: scanned pages go to a person (manual fallback)"}
+    try:
+        return {"engine": OCR.name, "version": OCR.version(), "status": "ok"}
+    except Exception as e:                                  # noqa: BLE001
+        return {"engine": OCR.name, "status": "error", "error": type(e).__name__}
 
 
 # ------------------------------------------------------------------ processing jobs

@@ -10,6 +10,7 @@ filters by it on every request. A record from another organisation answers "not 
 | See own uploads and their status | | | ✓ | | | | |
 | See all documents in the org (register) | | ✓ | | ✓ | ✓ | | ✓ completed only |
 | Open original file / page images | | ✓ | own | assigned | ✓ | | ✓ completed only |
+| Type page text when OCR fails (manual fallback) | | ✓ | | assigned (phase 6) | ✓ | | |
 | See extracted fields | | ✓ | own | ✓ | ✓ | | ✓ completed only |
 | See full PII values (`view_pii`) | | | | assigned, audited | ✓ audited | | |
 | Correct fields, approve, reject | | | | assigned only | | | |

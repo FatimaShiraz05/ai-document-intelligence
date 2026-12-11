@@ -71,7 +71,8 @@ def test_all_sample_invoices_process_asynchronously(login, appmod, clock):
             number = inv["fields"]["invoice_number"]["value"]
             assert number is None or number in text
         else:
-            assert methods == {"needs_ocr"}                  # scans wait for OCR (phase 4)
+            # scans are OCR'd (Tesseract here and in CI); without an engine they go to a person instead
+            assert methods == ({"ocr_tesseract"} if appmod.OCR else {"ocr_unavailable"})
 
 
 def test_create_job_is_idempotent(appmod, login):

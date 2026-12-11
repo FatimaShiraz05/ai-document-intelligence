@@ -73,7 +73,26 @@ def connect(path):
     if path != ":memory:":
         con.execute("PRAGMA journal_mode = WAL")
     con.executescript(SCHEMA)
+    _migrate(con)
     return con
+
+
+# Columns added after a table first shipped (CREATE TABLE IF NOT EXISTS does not add them to an existing database).
+ADDED_COLUMNS = {
+    "page_outputs": [("confidence", "REAL"), ("flags", "TEXT"), ("words", "TEXT"), ("rotation", "INTEGER NOT NULL DEFAULT 0"),
+                     ("engine", "TEXT"), ("image_key", "TEXT"), ("machine_text", "TEXT"), ("manual_by", "TEXT"),
+                     ("manual_at", "TEXT"), ("manual_reason", "TEXT")],
+    "processing_jobs": [("ocr_ref", "TEXT")],
+}
+
+
+def _migrate(con):
+    for table, cols in ADDED_COLUMNS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for name, kind in cols:
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    con.commit()
 
 
 class PerThreadConnection:

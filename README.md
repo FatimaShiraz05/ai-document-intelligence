@@ -3,8 +3,8 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: phases 1 to 3 of 8 are done** (scope and test data; upload center and register; background processing).
-Runs locally; nothing is deployed yet. OCR, field extraction and review come next.
+**Status: phases 1 to 4 of 8 are done** (scope and test data; upload center and register; background processing;
+OCR with page evidence). Runs locally; nothing is deployed yet. Field extraction, PII and review come next.
 
 ## Run it locally
 
@@ -37,6 +37,32 @@ The upload works the same way for local disk and for Amazon S3:
 | Tenant isolation | Every query is filtered by organisation; another organisation's document answers "not found" and is audited. |
 | Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
 | Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
+
+## Phase 4: OCR and page evidence
+
+Every page gets its text, every word with a box on the page, a confidence and quality checks
+([docintel/ocr.py](docintel/ocr.py)):
+
+* **Digital PDFs:** text and word boxes come straight from the PDF (exact, no OCR).
+* **Scans** (JPEG, PNG, TIFF, image-only PDF): the page is rendered at 200 dpi; faded scans get their contrast
+  stretched; sideways or upside-down pages are detected and turned upright; then OCR reads it.
+  Tesseract runs locally and in CI (free). Amazon Textract is the engine in AWS, either one page at a time
+  or, for a multi-page PDF already in S3, as an async job that is polled. The Textract job id is saved, so a retry
+  resumes polling instead of starting over.
+* **Unreadable pages** (too few words, or very low confidence) and pages with no OCR engine are marked
+  "needs a person". A compliance manager or org admin types the text in the viewer. The machine result is kept,
+  and who, when and why are recorded; the audit log stores character counts, never the text.
+* **Viewer** (`/viewer/`): the upright page picture beside the extracted text. Word boxes can be shown, unsure words
+  are marked, and "find on page" outlines matches. Page pictures come through 60-second links and follow the
+  same access rule as the original file.
+
+[OCR quality report](docs/OCR_QUALITY.md) (`python tools/ocr_report.py`, Tesseract 5.4): printed fields found
+exactly, 110/110 on digital PDFs and 46/48 on scans. Both planted quality problems (faded, rotated) were
+detected, with no false alarms. The 2 misses are real misreads (`SCC` read as `$CC`; one label line garbled).
+They are left visible on purpose: phase 5 sends missing or inconsistent fields to review instead of guessing.
+
+To run OCR locally, install Tesseract (Windows: `winget install UB-Mannheim.TesseractOCR`; Ubuntu:
+`apt install tesseract-ocr`). Without it, scanned pages go to the manual fallback.
 
 ## Phase 3: background processing
 
@@ -94,7 +120,7 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-152 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+163 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
@@ -103,13 +129,16 @@ pages; parallel uploads; the append-only audit log; and the S3 adapter against a
 20 cover phase 3: all 20 invoices processed in the background, retries and back-off, dead letters and manual retry,
 permanent failures, duplicate messages, crashed workers, three workers in parallel, the Lambda entry point, SQS
 against a local fake, permissions, and no document contents in queue messages, jobs or the audit log.
+11 cover phase 4: every scan read with the right quality flags and at least 90% of printed fields found, the
+evidence box for the total on the TOTAL line, PDF word boxes, page pictures and their links, unreadable pages and
+typed text, no OCR engine, page access by role, and Textract sync, async polling and resume after a retry (fake client).
 
 ## Plan
 
 1. Scope and test data (done)
 2. Upload center and document register, private storage (done)
 3. Background processing with a queue, retries and a dead-letter queue (done)
-4. OCR with page-level evidence
+4. OCR with page-level evidence (done)
 5. Field extraction, PII detection and masking, rule checks
 6. Human review and approval with history
 7. Search, analytics and Snowflake

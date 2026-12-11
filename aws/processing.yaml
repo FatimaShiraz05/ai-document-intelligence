@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  AI Document Intelligence - processing queue (phase 3). Encrypted SQS job queue with a dead-letter queue after
+  AI Document Intelligence - processing queue (phases 3-4). Encrypted SQS job queue with a dead-letter queue after
   3 receives, an SQS-triggered worker Lambda with partial batch failures, and alarms for dead letters and backlog.
 
 Parameters:
@@ -75,6 +75,7 @@ Resources:
           DOCINTEL_QUEUE: sqs
           DOCINTEL_QUEUE_URL: !Ref JobQueue
           DOCINTEL_DLQ_URL: !Ref DeadLetterQueue
+          DOCINTEL_OCR: textract                # Tesseract is for local development; Textract in AWS
       LoggingConfig:
         LogFormat: JSON
 
@@ -89,7 +90,7 @@ Resources:
   WorkerQueuePolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: Queue access for the API (send) and the worker (receive, delete, change visibility). Attach to the roles.
+      Description: Queue access for the API (send) and the worker (receive, delete, change visibility), and Textract OCR for the worker. Attach to the roles.
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -100,6 +101,9 @@ Resources:
           - Effect: Allow
             Action: ["sqs:GetQueueAttributes"]
             Resource: !GetAtt DeadLetterQueue.Arn
+          - Effect: Allow                       # Textract has no resource-level permissions for these actions
+            Action: ["textract:DetectDocumentText", "textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"]
+            Resource: "*"
 
   AlarmTopic:
     Type: AWS::SNS::Topic
