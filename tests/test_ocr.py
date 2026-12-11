@@ -80,7 +80,7 @@ def test_unreadable_page_goes_to_a_person(appmod, login):
     nurul, mei = login("u-nurul"), login("u-meiling")
     doc_id = process(appmod, nurul, "blank scan.png", blank_page())
     det = mei.get(f"/api/documents/{doc_id}").json()
-    assert det["status"] == "processed" and det["can_enter_text"]
+    assert det["status"] == "needs_review" and det["can_enter_text"]
     page = det["pages_out"][0]
     assert page["needs_person"] and page["method"] in pipeline.MANUAL_METHODS
     assert "unreadable" in page["flags"] or "ocr_unavailable" in page["flags"]

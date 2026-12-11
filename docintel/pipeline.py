@@ -6,7 +6,8 @@ call or a duplicate queue message can never create a second job or a second set 
 Worker steps for one message:
   1. claim the job (atomic UPDATE; only a queued/retrying job, or one whose worker's lease ran out);
   2. run the stages, timing each one: fetch (fingerprint check), text_layer (digital PDF text and word boxes),
-     ocr (page pictures for the viewer; OCR only for pages without a text layer), finalize;
+     ocr (page pictures for the viewer; OCR only for pages without a text layer), extract (classification, fields
+     with evidence, PII, checks - see docintel/extract.py), finalize;
   3. write the results AND mark the job done in one transaction, only if this worker still holds the job.
 Errors are sorted into categories with fixed, safe messages (never exception text, file names or contents):
   transient  (storage unavailable, timeout)  -> message comes back after a back-off; after the last attempt the job
@@ -24,11 +25,12 @@ import uuid
 
 import pypdf
 
+from . import extract as extractmod
 from . import ocr as ocrmod
 from . import security, validation
 
-PIPELINE_VERSION = "p4-ocr-1"
-STAGES = ("fetch", "text_layer", "ocr", "finalize")
+PIPELINE_VERSION = "p5-extract-1"
+STAGES = ("fetch", "text_layer", "ocr", "extract", "finalize")
 MANUAL_METHODS = ("unreadable", "ocr_unavailable")          # pages a person must read and type
 MAX_ATTEMPTS = 3
 LEASE_SECONDS = 120
@@ -75,9 +77,10 @@ def take_fault(con, kind):
 
 
 class Worker:
-    def __init__(self, con, store, queue, backoff=(5, 20), faults=False, worker_id=None, ocr=None):
+    def __init__(self, con, store, queue, backoff=(5, 20), faults=False, worker_id=None, ocr=None, extractor=None):
         self.con, self.store, self.queue, self.backoff, self.faults = con, store, queue, backoff, faults
         self.ocr = ocr                                       # an engine from docintel.ocr, or None (manual fallback)
+        self.extractor = extractor                           # None = rules; or extract.ClaudeExtractor
         self.worker_id = worker_id or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 
     # ------------------------------------------------------------ queue loop
@@ -132,7 +135,9 @@ class Worker:
             data = self._stage(job, "fetch", lambda: self._fetch(doc))
             layer = self._stage(job, "text_layer", lambda: self._text_layer(doc, data))
             pages = self._stage(job, "ocr", lambda: self._ocr(job, doc, data, layer))
-            self._stage(job, "finalize", lambda: self._finalize(job, doc, pages))
+            record = self._stage(job, "extract", lambda: extractmod.run(
+                [page_dict(p) for p in pages], buyer_name(self.con, doc["org_id"]), self.extractor))
+            self._stage(job, "finalize", lambda: self._finalize(job, doc, pages, record))
             return "done"
         except JobError as e:
             return self._fail(job, doc, e.category, e.transient)
@@ -232,7 +237,7 @@ class Worker:
         found = self.ocr.pages_from_blocks(blocks, images)
         return {p.page: p for p in found if p.page - 1 in need}
 
-    def _finalize(self, job, doc, pages):
+    def _finalize(self, job, doc, pages, record):
         now = security.iso()
         with self.con:                                       # results + job state in ONE transaction
             still_mine = self.con.execute(
@@ -247,12 +252,12 @@ class Worker:
                 [(doc["doc_id"], doc["org_id"], p.page, p.method, p.text, len(p.text), PIPELINE_VERSION, now, p.confidence,
                   json.dumps(p.flags), json.dumps(p.words, separators=(",", ":")), p.rotation, p.engine, p.image_key, p.text)
                  for p in pages])
-            self.con.execute("UPDATE documents SET status='processed', updated_at=? WHERE doc_id=?", (now, doc["doc_id"]))
+            save_record(self.con, doc, record, now)
         security.audit(self.con, "worker", doc["org_id"], "job_succeeded", f"doc:{doc['doc_id']}", "allowed",
                        {"job_id": job["job_id"], "attempt": job["attempts"], "pages": len(pages),
                         "pages_ocr": sum(p.method.startswith("ocr_") for p in pages),
                         "pages_need_person": sum(p.method in MANUAL_METHODS for p in pages),
-                        "flags": sorted({f for p in pages for f in p.flags})})
+                        "needs_review": record["needs_review"], "flags": record["flags"]})
 
     # ------------------------------------------------------------ failure
     def _fail(self, job, doc, category, transient):
@@ -294,3 +299,72 @@ def retry_job(con, queue, job_id, org_id, actor):
     queue.drop_dead_letters(job_id)
     queue.send({"job_id": job_id, "doc_id": doc_id, "org_id": org_id})
     return True
+
+
+# ------------------------------------------------------------------ the invoice record (phase 5)
+def page_dict(p):
+    return {"page": p.page, "text": p.text, "words": p.words, "method": p.method, "flags": p.flags}
+
+
+def buyer_name(con, org_id):
+    r = con.execute("SELECT name FROM organizations WHERE org_id=?", (org_id,)).fetchone()
+    return r[0] if r else ""
+
+
+def save_record(con, doc, record, now):
+    """Writes the record; call inside the caller's transaction. The duplicate check needs the database, so it is
+    done here, against the organisation's other documents."""
+    f = record["fields"]
+    num, sup = f["invoice_number"]["value"], f["supplier_name"]["value"]
+    if num and sup:
+        dup = con.execute(
+            """SELECT a.doc_id FROM fields a JOIN fields b ON a.doc_id=b.doc_id AND b.name='supplier_name'
+               JOIN documents d ON d.doc_id=a.doc_id
+               WHERE a.org_id=? AND a.name='invoice_number' AND a.value=? AND lower(b.value)=lower(?) AND a.doc_id<>?
+               AND d.status NOT IN ('rejected','cancelled') ORDER BY d.created_at LIMIT 1""",
+            (doc["org_id"], num, sup, doc["doc_id"])).fetchone()
+        record["checks"].append({"check": "invoice number unique for this supplier", "ok": dup is None,
+                                 "detail": f"also on {dup[0]}" if dup else f"{num} not seen before for {sup}",
+                                 "duplicate_of": dup[0] if dup else None})
+        if dup:
+            record["flags"] = sorted(set(record["flags"]) | {"duplicate_invoice_number"})
+            record["needs_review"] = True
+    d = doc["doc_id"]
+    con.execute("DELETE FROM extractions WHERE doc_id=?", (d,))
+    con.execute("DELETE FROM fields WHERE doc_id=?", (d,))
+    con.execute("DELETE FROM pii_findings WHERE doc_id=?", (d,))
+    cls = record["classification"]
+    con.execute("""INSERT INTO extractions (doc_id, org_id, pipeline_version, doc_type, doc_type_score, extractor,
+                   extractor_version, needs_review, flags, checks, line_items, classification, versions, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (d, doc["org_id"], PIPELINE_VERSION, cls["doc_type"], cls["score"], record["extractor"],
+                 record["extractor_version"], int(record["needs_review"]), json.dumps(record["flags"]),
+                 json.dumps(record["checks"]), json.dumps(record["line_items"]), json.dumps(cls),
+                 json.dumps({**record["versions"], "disagreements": record["disagreements"],
+                             "ungrounded": record["ungrounded"]}), now))
+    con.executemany("""INSERT INTO fields (doc_id, org_id, name, value, printed, page, box, confidence, source, extra)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    [(d, doc["org_id"], n, r["value"], r["printed"], r["page"], json.dumps(r["box"]) if r["box"] else None,
+                      r["confidence"], r["source"],
+                      json.dumps({k: v for k, v in r.items() if k in ("ambiguous", "rate_printed", "currency_printed")}))
+                     for n, r in f.items()])
+    con.executemany("""INSERT INTO pii_findings (doc_id, org_id, page, kind, label, severity, value, masked, box)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    [(d, doc["org_id"], p["page"], p["kind"], p["label"], p["severity"], p["value"], p["masked"],
+                      json.dumps(p["box"]) if p["box"] else None) for p in record["pii"]])
+    con.execute("UPDATE documents SET status=?, updated_at=? WHERE doc_id=?",
+                ("needs_review" if record["needs_review"] else "ready", now, d))
+
+
+def reextract(con, doc_id, org_id, extractor=None):
+    """Runs phase-5 extraction again from the stored page outputs (used after a person types a page's text)."""
+    doc = dict(con.execute("SELECT * FROM documents WHERE doc_id=? AND org_id=?", (doc_id, org_id)).fetchone())
+    pages = [{"page": r["page"], "text": r["text"] or "", "method": r["method"],
+              "flags": json.loads(r["flags"] or "[]"),
+              # typed text has no word positions: fall back to its lines
+              "words": [] if r["manual_by"] else json.loads(r["words"] or "[]")}
+             for r in con.execute("SELECT * FROM page_outputs WHERE doc_id=? ORDER BY page", (doc_id,))]
+    record = extractmod.run(pages, buyer_name(con, org_id), extractor)
+    with con:
+        save_record(con, doc, record, security.iso())
+    return record

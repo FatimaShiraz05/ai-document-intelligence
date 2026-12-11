@@ -100,3 +100,9 @@ button.tile.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) ins
 .flags{margin:6px 0 0;padding-left:18px;font-size:14px}
 .btnlink{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}
 .btnlink.off{pointer-events:none;opacity:.45}
+
+/* phase 5: invoice record */
+.wbox.evidence { outline: 3px solid var(--good, #1a7f37); background: rgba(26,127,55,.12); z-index: 3; }
+table.record tr.missing td { background: rgba(207,34,46,.06); }
+table.record tr.unsure td { background: rgba(191,135,0,.08); }
+.warn-text { color: var(--warn-ink, #9a6700); font-weight: 600; }

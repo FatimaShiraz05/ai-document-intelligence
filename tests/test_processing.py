@@ -61,7 +61,7 @@ def test_all_sample_invoices_process_asynchronously(login, appmod, clock):
     assert outcomes == ["done"] * 20 and queue_count(appmod, "jobs") == 0
     for doc_id, inv in ids.values():
         det = nurul.get(f"/api/documents/{doc_id}").json()
-        assert det["status"] == "processed" and det["job"]["status"] == "succeeded" and det["job"]["attempts"] == 1
+        assert det["status"] in ("ready", "needs_review") and det["job"]["status"] == "succeeded" and det["job"]["attempts"] == 1
         assert [s["stage"] for s in det["job"]["stages"]] == list(pipeline.STAGES)
         assert len(det["pages_out"]) == inv["pages"]
         methods = {p["method"] for p in det["pages_out"]}
@@ -172,7 +172,7 @@ def test_crashed_worker_lease_expires_and_old_worker_cannot_overwrite(appmod, lo
     assert appmod.WORKER.handle(msg.body, msg.receive_count) == "done"
     job = job_of(appmod, d["doc_id"])
     with pytest.raises(pipeline.JobError):                    # the old worker comes back to life: refused
-        other._finalize(job, dict(appmod.con.execute("SELECT * FROM documents WHERE doc_id=?", (d["doc_id"],)).fetchone()), [])
+        other._finalize(job, dict(appmod.con.execute("SELECT * FROM documents WHERE doc_id=?", (d["doc_id"],)).fetchone()), [], {})
     assert appmod.con.execute("SELECT COUNT(*) FROM page_outputs WHERE doc_id=?", (d["doc_id"],)).fetchone()[0] == 1
 
 

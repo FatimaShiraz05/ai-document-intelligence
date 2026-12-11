@@ -2,6 +2,7 @@
 // One document: facts, status, why it was refused, its own history, and a short-lived link to the original file.
 import Link from "next/link";
 import { useState } from "react";
+import InvoiceRecord from "@/components/InvoiceRecord";
 import Shell from "@/components/Shell";
 import { Chip, ErrorBox, Loading, bytes, label, useLoad, usePoll, when } from "@/components/ui";
 import { api, post } from "@/lib/api";
@@ -53,6 +54,7 @@ function Doc({ id }: { id: string }) {
           ))}</tbody></table>
         </div>
       </div>
+      <InvoiceRecord d={d} />
       {d.job && (
         <div className="card" style={{ marginTop: 14 }}>
           <h2>Processing</h2>
@@ -82,7 +84,7 @@ function Doc({ id }: { id: string }) {
           </>}
         </div>
       )}
-      <p className="small muted" style={{ marginTop: 14 }}>Fields, checks and review arrive in phases 5 and 6.</p>
+      <p className="small muted" style={{ marginTop: 14 }}>Review, assignment and approval arrive in phase 6.</p>
     </>
   );
 }

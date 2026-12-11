@@ -117,6 +117,18 @@ def view_picture(img):
     return buf.getvalue()
 
 
+def redact(png_bytes, boxes, pad=0.003):
+    """Black out regions (0..1 boxes) of a page picture; hides personal data from people without view_pii."""
+    from PIL import ImageDraw
+    im = Image.open(io.BytesIO(png_bytes)).convert("L")
+    d = ImageDraw.Draw(im)
+    for x0, y0, x1, y1 in boxes:
+        d.rectangle(((x0 - pad) * im.width, (y0 - pad) * im.height, (x1 + pad) * im.width, (y1 + pad) * im.height), fill=0)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def prepare(img):
     """Quality checks that need no OCR: faded scans get their contrast stretched. Returns (picture, flags)."""
     flags = []

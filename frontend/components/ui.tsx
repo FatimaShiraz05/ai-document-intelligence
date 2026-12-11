@@ -10,11 +10,11 @@ export const when = (ts?: string | null) => (ts ? new Date(ts).toLocaleString("e
 
 const ICON: Record<string, string> = {
   rejected: "✕", denied: "✕", failed: "✕", dead: "✕", error: "✕", awaiting_upload: "●", checking: "⟳", cancelled: "–",
-  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
+  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", ready: "✓", needs_review: "!", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
 };
 const TONE: Record<string, string> = { rejected: "bad", denied: "bad", failed: "bad", dead: "bad", error: "bad",
   awaiting_upload: "warn", checking: "warn", retrying: "warn", queued: "neu", processing: "neu", cancelled: "neu",
-  stored: "good", processed: "good", succeeded: "good", completed: "good", allowed: "good", ok: "good" };
+  stored: "good", processed: "good", ready: "good", needs_review: "warn", succeeded: "good", completed: "good", allowed: "good", ok: "good" };
 /** Status label: icon + words, never colour alone. */
 export function Chip({ cls, children }: { cls: string; children?: React.ReactNode }) {
   return <span className={"chip " + (TONE[cls] || "neu")}>{ICON[cls] ? ICON[cls] + " " : ""}{children ?? label(cls)}</span>;

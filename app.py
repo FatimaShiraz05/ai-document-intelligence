@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from docintel import (
     db,
+    extract,
     firebase_auth,
     ocr,
     pipeline,
@@ -76,8 +77,10 @@ def make_queue():
 QUEUE = make_queue()
 FAULTS_ALLOWED = ENV == "demo"
 OCR = ocr.make_engine()
-WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED, ocr=OCR)
-HAS_FILE = ("stored", "queued", "processing", "processed", "failed", "completed")
+EXTRACTOR = extract.ClaudeExtractor() if os.environ.get("DOCINTEL_EXTRACTOR") == "claude" else None   # default: rules
+WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED, ocr=OCR,
+                         extractor=EXTRACTOR)
+HAS_FILE = ("stored", "queued", "processing", "processed", "needs_review", "ready", "failed", "completed")
 
 
 def _inline_worker():
@@ -380,7 +383,8 @@ def cancel_upload(doc_id: str, c: Ctx = Depends(ctx)):
 
 
 # ------------------------------------------------------------------ register
-STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "failed", "rejected", "cancelled", "completed")
+STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "needs_review", "ready", "failed",
+            "rejected", "cancelled", "completed")
 
 
 @app.get("/api/documents")
@@ -432,7 +436,74 @@ def document(doc_id: str, c: Ctx = Depends(ctx)):
         "SELECT * FROM page_outputs WHERE doc_id=? AND org_id=? ORDER BY page", (doc_id, c.org_id))]
     out["can_view_pages"] = out["can_open_file"]
     out["can_enter_text"] = out["can_open_file"] and can(c.role, "enter_page_text")
+    out["can_view_pii"] = can(c.role, "view_pii")
+    out["record"] = record_view(doc_id, c.org_id)
     return out
+
+
+FLAG_TEXT = {
+    "missing_invoice_number": "invoice number not found", "missing_supplier_name": "supplier not found",
+    "missing_invoice_date": "invoice date not found", "missing_currency": "currency not found",
+    "missing_subtotal": "subtotal not found", "missing_tax": "tax not found", "missing_total": "total not found",
+    "low_confidence": "some values were read with low confidence", "arithmetic_total_mismatch": "total ≠ subtotal + tax",
+    "arithmetic_tax_mismatch": "tax ≠ subtotal × rate", "arithmetic_lines_mismatch": "line amounts do not add up",
+    "line_items_unreadable": "line items could not be read", "tax_rate_not_allowed": "tax rate not allowed",
+    "duplicate_invoice_number": "same invoice number already received from this supplier",
+    "ambiguous_date": "date could be day/month or month/day", "date_in_future": "invoice date in the future",
+    "due_before_invoice": "due date before invoice date", "currency_not_allowed": "currency not allowed",
+    "currency_mismatch": "amounts printed in a different currency", "second_approval_amount": "large total: needs a second approval",
+    "pii_my_nric": "IC number on the document", "pii_bank_account": "bank account number on the document",
+    "pii_email": "email address on the document", "pii_phone": "phone number on the document",
+    "instruction_like_text": "text that tries to instruct an AI system (shown, never obeyed)",
+    "ocr_quality_low_contrast": "faded scan", "ocr_quality_rotated": "page was rotated", "ocr_unreadable": "a page could not be read",
+    "invoice_number_suspicious": "invoice number has unexpected characters (possible OCR misread)",
+    "not_an_invoice": "does not look like a supplier invoice", "extractors_disagree": "the two readers disagree on a value",
+    "ai_value_not_in_document": "the AI returned a value that is not on the page (rejected)",
+    "scanned": "scanned document (OCR)", "multi_page": "more than one page",
+}
+
+
+def record_view(doc_id, org_id, reveal=False):
+    e = con.execute("SELECT * FROM extractions WHERE doc_id=? AND org_id=?", (doc_id, org_id)).fetchone()
+    if not e:
+        return None
+    flags = json.loads(e["flags"] or "[]")
+    fields = []
+    for r in con.execute("SELECT * FROM fields WHERE doc_id=? AND org_id=?", (doc_id, org_id)):
+        fields.append({"name": r["name"], "value": r["value"], "printed": r["printed"], "page": r["page"],
+                       "box": json.loads(r["box"]) if r["box"] else None, "confidence": r["confidence"],
+                       "source": r["source"], **json.loads(r["extra"] or "{}")})
+    order = {n: i for i, n in enumerate(extract.FIELDS)}
+    fields.sort(key=lambda f: order.get(f["name"], 99))
+    pii = [{"kind": r["kind"], "label": r["label"], "severity": r["severity"], "page": r["page"], "masked": r["masked"],
+            "box": json.loads(r["box"]) if r["box"] else None, **({"value": r["value"]} if reveal else {})}
+           for r in con.execute("SELECT * FROM pii_findings WHERE doc_id=? AND org_id=? ORDER BY page, rowid", (doc_id, org_id))]
+    return {"doc_type": e["doc_type"], "doc_type_score": e["doc_type_score"], "classification": json.loads(e["classification"]),
+            "extractor": e["extractor"], "extractor_version": e["extractor_version"], "versions": json.loads(e["versions"]),
+            "pipeline_version": e["pipeline_version"], "created_at": e["created_at"], "needs_review": bool(e["needs_review"]),
+            "flags": [{"flag": f, "text": FLAG_TEXT.get(f, f.replace("_", " ")), "info": f in extract.INFO_FLAGS} for f in flags],
+            "fields": fields, "checks": json.loads(e["checks"] or "[]"), "line_items": json.loads(e["line_items"] or "[]"),
+            "pii": pii}
+
+
+@app.post("/api/documents/{doc_id}/pii/reveal")
+def reveal_pii(doc_id: str, c: Ctx = Depends(ctx)):
+    """Full personal-data values, for roles with view_pii. Every reveal is audited (kinds only, never values)."""
+    c.require("view_pii", f"doc:{doc_id}")
+    c.document(doc_id, "reveal_pii")
+    rec = record_view(doc_id, c.org_id, reveal=True)
+    audit(con, c.user_id, c.org_id, "reveal_pii", f"doc:{doc_id}", "allowed",
+          {"kinds": sorted({p["kind"] for p in (rec or {}).get("pii", [])})})
+    return {"pii": (rec or {}).get("pii", [])}
+
+
+def _pii_boxes(doc_id, n):
+    return [(r["value"], r["masked"], json.loads(r["box"]) if r["box"] else None)
+            for r in con.execute("SELECT value, masked, box FROM pii_findings WHERE doc_id=? AND page=?", (doc_id, n))]
+
+
+def _overlaps(a, b):
+    return a and b and a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 def page_summary(r, names):
@@ -498,36 +569,58 @@ def _page(c, doc_id, n, action):
 
 
 @app.get("/api/documents/{doc_id}/pages/{n}")
-def page_content(doc_id: str, n: int, c: Ctx = Depends(ctx)):
-    """Extracted text and word boxes (0..1 of the page picture) for side-by-side comparison with the original."""
+def page_content(doc_id: str, n: int, c: Ctx = Depends(ctx), reveal: bool = Query(False)):
+    """Extracted text and word boxes (0..1 of the page picture) for side-by-side comparison with the original.
+    Personal data is masked unless the user has view_pii and asks to reveal it (audited)."""
     d, r = _page(c, doc_id, n, "view_page")
-    audit(con, c.user_id, c.org_id, "view_page", f"doc:{doc_id}", "allowed", {"page": n})
+    if reveal:
+        c.require("view_pii", f"doc:{doc_id}")
+    audit(con, c.user_id, c.org_id, "reveal_pii" if reveal else "view_page", f"doc:{doc_id}", "allowed", {"page": n})
+    text, machine = r["text"] or "", r["machine_text"] if r["manual_by"] else None
+    words = json.loads(r["words"] or "[]")
+    pii = _pii_boxes(doc_id, n)
+    if not reveal and pii:
+        for value, masked, box in pii:
+            text = text.replace(value, masked)
+            machine = machine.replace(value, masked) if machine else machine
+        for w in words:
+            if any(_overlaps(w[2:6], b) for _, _, b in pii):
+                w[0] = "•••"
     out = page_summary(r, user_names())
-    out.update(text=r["text"] or "", words=json.loads(r["words"] or "[]"), pages=d["pages"],
-               machine_text=r["machine_text"] if r["manual_by"] else None, manual_reason=r["manual_reason"])
+    out.update(text=text, words=words, pages=d["pages"], machine_text=machine, manual_reason=r["manual_reason"],
+               pii_masked=bool(pii) and not reveal, pii_count=len(pii), revealed=reveal)
     return out
 
 
 @app.post("/api/documents/{doc_id}/pages/{n}/link")
-def page_picture_link(doc_id: str, n: int, c: Ctx = Depends(ctx)):
-    """A 60-second link to the page picture the worker stored (upright, viewer size)."""
+def page_picture_link(doc_id: str, n: int, c: Ctx = Depends(ctx), reveal: bool = Query(False)):
+    """A 60-second link to the page picture (upright, viewer size). Personal data is blacked out on it unless the
+    user has view_pii and asks to reveal it. The redaction is done by this server, so it also applies with S3."""
     _, r = _page(c, doc_id, n, "view_page")
     if not r["image_key"]:
         raise HTTPException(404, "no page picture")
-    tok = security.sign_link(SECRET, "pg", f"{doc_id}:{n}", c.org_id, storage.DOWNLOAD_SECONDS)
-    url = STORE.download_url(r["image_key"], f"page-{n}.png", "image/png", f"/api/pages/{doc_id}/{n}?t={tok}")
-    return {"url": url, "expires_in": storage.DOWNLOAD_SECONDS}
+    if reveal:
+        c.require("view_pii", f"doc:{doc_id}")
+        audit(con, c.user_id, c.org_id, "reveal_pii", f"doc:{doc_id}", "allowed", {"page": n, "what": "picture"})
+    purpose = "pgr" if reveal else "pg"
+    tok = security.sign_link(SECRET, purpose, f"{doc_id}:{n}", c.org_id, storage.DOWNLOAD_SECONDS)
+    return {"url": f"/api/pages/{doc_id}/{n}?t={tok}&v={purpose}", "expires_in": storage.DOWNLOAD_SECONDS,
+            "pii_masked": not reveal and bool(_pii_boxes(doc_id, n))}
 
 
 @app.get("/api/pages/{doc_id}/{n}")
-def page_picture(doc_id: str, n: int, t: str = Query("")):
-    if STORE.kind != "local":
-        raise HTTPException(404)
-    org_id = security.check_link(SECRET, t, "pg", f"{doc_id}:{n}")
+def page_picture(doc_id: str, n: int, t: str = Query(""), v: str = Query("pg", pattern="^(pg|pgr)$")):
+    org_id = security.check_link(SECRET, t, v, f"{doc_id}:{n}")
     r = con.execute("SELECT image_key FROM page_outputs WHERE doc_id=? AND org_id=? AND page=?", (doc_id, org_id, n)).fetchone()
-    data = STORE.get(r["image_key"], validation.MAX_BYTES * 4) if r and r["image_key"] else None
+    try:
+        data = STORE.get(r["image_key"], validation.MAX_BYTES * 4) if r and r["image_key"] else None
+    except Exception:                                       # noqa: BLE001
+        raise HTTPException(503, "storage unavailable")
     if data is None:
         raise HTTPException(404, "page picture not found")
+    boxes = [b for _, _, b in _pii_boxes(doc_id, n) if b]
+    if v == "pg" and boxes:
+        data = ocr.redact(data, boxes)
     return Response(data, media_type="image/png", headers={"Cache-Control": "private, no-store",
                                                            "Content-Security-Policy": "sandbox; default-src 'none'"})
 
@@ -556,6 +649,8 @@ def enter_page_text(doc_id: str, n: int, body: PageText, c: Ctx = Depends(ctx)):
     audit(con, c.user_id, c.org_id, "enter_page_text", f"doc:{doc_id}", "allowed",
           {"page": n, "previous_method": r["method"], "chars_before": r["char_count"], "chars_after": len(text),
            "reason": body.reason.strip()[:200]})
+    if con.execute("SELECT 1 FROM extractions WHERE doc_id=?", (doc_id,)).fetchone():
+        pipeline.reextract(con, doc_id, c.org_id, EXTRACTOR)          # fields and checks now use the typed text
     return page_content(doc_id, n, c)
 
 
@@ -589,6 +684,8 @@ def integrations(c: Ctx = Depends(ctx)):
     c.require("view_integrations", "integrations")
     s = STORE.describe()
     return {"storage": s, "queue": _queue_stats(), "ocr": ocr_status(),
+            "extractor": {"engine": EXTRACTOR.version if EXTRACTOR else extract.RULES_VERSION,
+                          "pii": extract.PII_VERSION, "classifier": extract.CLASSIFIER_VERSION},
             "warehouse": {"status": "not connected yet (phase 7)"}}
 
 

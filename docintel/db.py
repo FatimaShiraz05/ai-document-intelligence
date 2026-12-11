@@ -47,6 +47,17 @@ CREATE INDEX IF NOT EXISTS queue_ready ON queue_messages (queue, visible_at);
 -- Demo-only fault switches (refused outside the demo environment).
 CREATE TABLE IF NOT EXISTS fault_injections (kind TEXT PRIMARY KEY, remaining INTEGER NOT NULL);
 
+-- Phase 5: the structured invoice record. Values are normalised; "printed" keeps the original text; box = evidence.
+CREATE TABLE IF NOT EXISTS extractions (doc_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, pipeline_version TEXT NOT NULL,
+    doc_type TEXT, doc_type_score REAL, extractor TEXT, extractor_version TEXT, needs_review INTEGER NOT NULL,
+    flags TEXT, checks TEXT, line_items TEXT, classification TEXT, versions TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fields (doc_id TEXT NOT NULL, org_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT, printed TEXT,
+    page INTEGER, box TEXT, confidence REAL, source TEXT, extra TEXT, PRIMARY KEY (doc_id, name));
+CREATE INDEX IF NOT EXISTS fields_lookup ON fields (org_id, name, value);
+CREATE TABLE IF NOT EXISTS pii_findings (doc_id TEXT NOT NULL, org_id TEXT NOT NULL, page INTEGER, kind TEXT NOT NULL,
+    label TEXT, severity TEXT, value TEXT NOT NULL, masked TEXT NOT NULL, box TEXT);
+CREATE INDEX IF NOT EXISTS pii_doc ON pii_findings (doc_id);
+
 CREATE TABLE IF NOT EXISTS audit_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT, org_id TEXT,
     action TEXT NOT NULL, resource TEXT, outcome TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_org_ts ON audit_events (org_id, ts);

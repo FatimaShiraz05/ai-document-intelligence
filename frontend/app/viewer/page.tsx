@@ -22,10 +22,11 @@ const METHOD_TEXT: Record<string, string> = {
 };
 const UNSURE = 70;
 
-function Viewer({ id, n }: { id: string; n: number }) {
+function Viewer({ id, n, field }: { id: string; n: number; field: string }) {
   const s = useSession();
+  const [reveal, setReveal] = useState(false);
   const doc = useLoad<any>(() => api(`/api/documents/${encodeURIComponent(id)}`), [id, s.org]);
-  const pg = useLoad<any>(() => api(`/api/documents/${encodeURIComponent(id)}/pages/${n}`), [id, n, s.org]);
+  const pg = useLoad<any>(() => api(`/api/documents/${encodeURIComponent(id)}/pages/${n}${reveal ? "?reveal=true" : ""}`), [id, n, s.org, reveal]);
   const [pic, setPic] = useState<string | null>(null);
   const [picErr, setPicErr] = useState<any>(null);
   const [boxes, setBoxes] = useState(true);
@@ -35,8 +36,8 @@ function Viewer({ id, n }: { id: string; n: number }) {
 
   useEffect(() => {
     setPic(null); setPicErr(null);
-    post<any>(`/api/documents/${encodeURIComponent(id)}/pages/${n}/link`).then(l => setPic(l.url)).catch(setPicErr);
-  }, [id, n, s.org]);
+    post<any>(`/api/documents/${encodeURIComponent(id)}/pages/${n}/link${reveal ? "?reveal=true" : ""}`).then(l => setPic(l.url)).catch(setPicErr);
+  }, [id, n, s.org, reveal]);
 
   const p = pg.data;
   const words: any[] = p?.words || [];
@@ -47,6 +48,7 @@ function Viewer({ id, n }: { id: string; n: number }) {
   if (!doc.data || !p) return <Loading n={3} />;
   const d = doc.data;
   const pages = d.pages || 1;
+  const ev = d.record?.fields.find((f: any) => f.name === field && f.page === n && f.box);
 
   return (
     <>
@@ -67,6 +69,12 @@ function Viewer({ id, n }: { id: string; n: number }) {
       </p>
       {p.flags.length > 0 && <ul className="flags">{p.flags.map((f: string) => <li key={f}>{f === "unreadable" || f === "ocr_unavailable" ? "✕" : f === "typed_by_person" ? "✎" : "!"} {FLAG_TEXT[f] || label(f)}</li>)}</ul>}
 
+      {ev && <div className="banner info" role="status">Evidence for <b>{label(field).replace(/^./, (c: string) => c.toUpperCase())}</b>: printed as <code>{ev.printed}</code>, read as <b>{ev.value}</b> ({Math.round(ev.confidence * 100)}% sure, {ev.source}). Outlined in green on the picture.</div>}
+      {(p.pii_masked || p.revealed) && <div className={"banner " + (p.revealed ? "warn" : "info")} role="status">
+        {p.revealed ? "Personal data is shown in full. This view was recorded in the audit log."
+          : `${p.pii_count} personal-data value${p.pii_count === 1 ? " is" : "s are"} masked in the text and blacked out on the picture.`}
+        {d.can_view_pii && <> <button className="ghost" onClick={() => setReveal(!reveal)}>{p.revealed ? "Mask again" : "Show full values"}</button></>}
+      </div>}
       <div className="viewer">
         <div className="card">
           <div className="row" style={{ marginBottom: 8 }}>
@@ -79,6 +87,8 @@ function Viewer({ id, n }: { id: string; n: number }) {
             <div className="pagepic">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={pic} alt={`Page ${n} of the original document`} />
+              {ev && <span className="wbox evidence" title={`${label(field)}: ${ev.printed}`}
+                style={{ left: ev.box[0] * 100 + "%", top: ev.box[1] * 100 + "%", width: (ev.box[2] - ev.box[0]) * 100 + "%", height: (ev.box[3] - ev.box[1]) * 100 + "%" }} />}
               {words.map((w, i) => {
                 const show = hits.has(i) || hover === i || boxes || (unsure && w[1] < UNSURE);
                 if (!show) return null;
@@ -142,5 +152,5 @@ function ManualText({ id, n, page, onSaved }: { id: string; n: number; page: any
 }
 
 export default function Page() {
-  return <Shell page="documents">{q => <Viewer id={q.get("id") || ""} n={Math.max(1, parseInt(q.get("page") || "1", 10) || 1)} />}</Shell>;
+  return <Shell page="documents">{q => <Viewer id={q.get("id") || ""} n={Math.max(1, parseInt(q.get("page") || "1", 10) || 1)} field={q.get("field") || ""} />}</Shell>;
 }
