@@ -1,0 +1,1177 @@
+{
+  "version": "1.0",
+  "note": "Synthetic data only. Values are normalised; 'printed' is the text on the page.",
+  "invoices": [
+    {
+      "doc_id": "INV01",
+      "file": "invoices/INV01_kedai.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0141",
+          "printed": "KB-2026-0141",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-03",
+          "printed": "03 Nov 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-03",
+          "printed": "03 Dec 2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "6378.00",
+          "printed": "RM 6,378.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "510.24",
+          "printed": "RM 510.24",
+          "page": 1
+        },
+        "total": {
+          "value": "6888.24",
+          "printed": "RM 6,888.24",
+          "page": 1
+        }
+      },
+      "correct_total": "6888.24",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV02",
+      "file": "invoices/INV02_cetak.pdf",
+      "kind": "digital",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Syarikat Cetak Contoh Enterprise",
+          "printed": "Syarikat Cetak Contoh Enterprise",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "SCC/11/0877",
+          "printed": "SCC/11/0877",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-05",
+          "printed": "2026-11-05",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-11-19",
+          "printed": "2026-11-19",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "918.00",
+          "printed": "RM 918.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "73.44",
+          "printed": "RM 73.44",
+          "page": 1
+        },
+        "total": {
+          "value": "991.44",
+          "printed": "RM 991.44",
+          "page": 1
+        }
+      },
+      "correct_total": "991.44",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV03",
+      "file": "invoices/INV03_kopi.pdf",
+      "kind": "digital",
+      "template": "C",
+      "pages": 1,
+      "tax_rate": "0.00",
+      "fields": {
+        "supplier_name": {
+          "value": "Ladang Kopi Fiksyen Sdn Bhd",
+          "printed": "LADANG KOPI FIKSYEN SDN BHD",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LKF-5521",
+          "printed": "LKF-5521",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-18",
+          "printed": "18 Nov 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-18",
+          "printed": "18 Dec 2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "4499.50",
+          "printed": "RM 4,499.50",
+          "page": 1
+        },
+        "tax": {
+          "value": "0.00",
+          "printed": "RM 0.00",
+          "page": 1
+        },
+        "total": {
+          "value": "4499.50",
+          "printed": "RM 4,499.50",
+          "page": 1
+        }
+      },
+      "correct_total": "4499.50",
+      "line_count": 4,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV04",
+      "file": "invoices/INV04_lumen.pdf",
+      "kind": "digital",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.09",
+      "fields": {
+        "supplier_name": {
+          "value": "Lumen Office Example Pte Ltd",
+          "printed": "Lumen Office Example Pte Ltd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LO-SG-20931",
+          "printed": "LO-SG-20931",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-20",
+          "printed": "20 Nov 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-20",
+          "printed": "20 Dec 2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "SGD",
+          "printed": "SGD",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "775.00",
+          "printed": "S$ 775.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "69.75",
+          "printed": "S$ 69.75",
+          "page": 1
+        },
+        "total": {
+          "value": "844.75",
+          "printed": "S$ 844.75",
+          "page": 1
+        }
+      },
+      "correct_total": "844.75",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV05",
+      "file": "invoices/INV05_cloud.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.00",
+      "fields": {
+        "supplier_name": {
+          "value": "Example Cloud Tools Inc.",
+          "printed": "Example Cloud Tools Inc.",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "ECT-000417",
+          "printed": "ECT-000417",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-25",
+          "printed": "2026-11-25",
+          "page": 1
+        },
+        "due_date": {
+          "value": null,
+          "printed": null,
+          "page": null
+        },
+        "currency": {
+          "value": "USD",
+          "printed": "USD",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "536.00",
+          "printed": "USD 536.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "0.00",
+          "printed": "USD 0.00",
+          "page": 1
+        },
+        "total": {
+          "value": "536.00",
+          "printed": "USD 536.00",
+          "page": 1
+        }
+      },
+      "correct_total": "536.00",
+      "line_count": 2,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV06",
+      "file": "invoices/INV06_kedai.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.06",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0162",
+          "printed": "KB-2026-0162",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-11-27",
+          "printed": "27 Nov 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-27",
+          "printed": "27 Dec 2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "8717.00",
+          "printed": "RM 8,717.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "523.02",
+          "printed": "RM 523.02",
+          "page": 1
+        },
+        "total": {
+          "value": "9240.02",
+          "printed": "RM 9,240.02",
+          "page": 1
+        }
+      },
+      "correct_total": "9240.02",
+      "line_count": 5,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV07",
+      "file": "invoices/INV07_cetak.pdf",
+      "kind": "digital",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.10",
+      "fields": {
+        "supplier_name": {
+          "value": "Syarikat Cetak Contoh Enterprise",
+          "printed": "Syarikat Cetak Contoh Enterprise",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "SCC/12/0012",
+          "printed": "SCC/12/0012",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-01",
+          "printed": "2026-12-01",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-15",
+          "printed": "2026-12-15",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "1335.00",
+          "printed": "RM 1,335.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "133.50",
+          "printed": "RM 133.50",
+          "page": 1
+        },
+        "total": {
+          "value": "1468.50",
+          "printed": "RM 1,468.50",
+          "page": 1
+        }
+      },
+      "correct_total": "1468.50",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV08",
+      "file": "invoices/INV08_kopi.pdf",
+      "kind": "digital",
+      "template": "C",
+      "pages": 1,
+      "tax_rate": "0.05",
+      "fields": {
+        "supplier_name": {
+          "value": "Ladang Kopi Fiksyen Sdn Bhd",
+          "printed": "LADANG KOPI FIKSYEN SDN BHD",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LKF-5590",
+          "printed": "LKF-5590",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-02",
+          "printed": "02 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-16",
+          "printed": "16 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "52184.70",
+          "printed": "RM 52,184.70",
+          "page": 1
+        },
+        "tax": {
+          "value": "2609.24",
+          "printed": "RM 2,609.24",
+          "page": 1
+        },
+        "total": {
+          "value": "54793.94",
+          "printed": "RM 54,793.94",
+          "page": 1
+        }
+      },
+      "correct_total": "54793.94",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "second_approval_amount"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV09",
+      "file": "invoices/INV09_kedai.jpg",
+      "kind": "scanned",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0170",
+          "printed": "KB-2026-0170",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-03",
+          "printed": "03 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-02",
+          "printed": "02 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "3765.00",
+          "printed": "RM 3,765.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "301.20",
+          "printed": "RM 301.20",
+          "page": 1
+        },
+        "total": {
+          "value": "4066.20",
+          "printed": "RM 4,066.20",
+          "page": 1
+        }
+      },
+      "correct_total": "4066.20",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "scanned"
+      ],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV10",
+      "file": "invoices/INV10_cetak.png",
+      "kind": "scanned",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Syarikat Cetak Contoh Enterprise",
+          "printed": "Syarikat Cetak Contoh Enterprise",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "SCC/12/0031",
+          "printed": "SCC/12/0031",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-03",
+          "printed": "2026-12-03",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-17",
+          "printed": "2026-12-17",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "4650.00",
+          "printed": "RM 4,650.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "372.00",
+          "printed": "RM 372.00",
+          "page": 1
+        },
+        "total": {
+          "value": "5022.00",
+          "printed": "RM 5,022.00",
+          "page": 1
+        }
+      },
+      "correct_total": "5022.00",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "scanned"
+      ],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV11",
+      "file": "invoices/INV11_kopi.tif",
+      "kind": "scanned",
+      "template": "C",
+      "pages": 1,
+      "tax_rate": "0.00",
+      "fields": {
+        "supplier_name": {
+          "value": "Ladang Kopi Fiksyen Sdn Bhd",
+          "printed": "LADANG KOPI FIKSYEN SDN BHD",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LKF-5602",
+          "printed": "LKF-5602",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-04",
+          "printed": "04 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-03",
+          "printed": "03 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "569.00",
+          "printed": "RM 569.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "0.00",
+          "printed": "RM 0.00",
+          "page": 1
+        },
+        "total": {
+          "value": "569.00",
+          "printed": "RM 569.00",
+          "page": 1
+        }
+      },
+      "correct_total": "569.00",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "scanned"
+      ],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV12",
+      "file": "invoices/INV12_lumen.pdf",
+      "kind": "scanned",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.09",
+      "fields": {
+        "supplier_name": {
+          "value": "Lumen Office Example Pte Ltd",
+          "printed": "Lumen Office Example Pte Ltd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LO-SG-21007",
+          "printed": "LO-SG-21007",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-04",
+          "printed": "04 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-03",
+          "printed": "03 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "SGD",
+          "printed": "SGD",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "2848.00",
+          "printed": "S$ 2,848.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "256.32",
+          "printed": "S$ 256.32",
+          "page": 1
+        },
+        "total": {
+          "value": "3104.32",
+          "printed": "S$ 3,104.32",
+          "page": 1
+        }
+      },
+      "correct_total": "3104.32",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "scanned"
+      ],
+      "needs_review": false
+    },
+    {
+      "doc_id": "INV13",
+      "file": "invoices/INV13_kedai.jpg",
+      "kind": "scanned",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.06",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0175",
+          "printed": "KB-2026-0175",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-05",
+          "printed": "05 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-04",
+          "printed": "04 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "1215.00",
+          "printed": "RM 1,215.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "72.90",
+          "printed": "RM 72.90",
+          "page": 1
+        },
+        "total": {
+          "value": "1287.90",
+          "printed": "RM 1,287.90",
+          "page": 1
+        }
+      },
+      "correct_total": "1287.90",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "ocr_quality_low_contrast",
+        "scanned"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV14",
+      "file": "invoices/INV14_cetak.pdf",
+      "kind": "scanned",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Syarikat Cetak Contoh Enterprise",
+          "printed": "Syarikat Cetak Contoh Enterprise",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "SCC/12/0040",
+          "printed": "SCC/12/0040",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-07",
+          "printed": "2026-12-07",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-21",
+          "printed": "2026-12-21",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "338.50",
+          "printed": "RM 338.50",
+          "page": 1
+        },
+        "tax": {
+          "value": "27.08",
+          "printed": "RM 27.08",
+          "page": 1
+        },
+        "total": {
+          "value": "365.58",
+          "printed": "RM 365.58",
+          "page": 1
+        }
+      },
+      "correct_total": "365.58",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "ocr_quality_rotated",
+        "scanned"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV15",
+      "file": "invoices/INV15_kedai.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0181",
+          "printed": "KB-2026-0181",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-08",
+          "printed": "08 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-07",
+          "printed": "07 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "1709.00",
+          "printed": "RM 1,709.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "136.72",
+          "printed": "RM 136.72",
+          "page": 1
+        },
+        "total": {
+          "value": "1.00",
+          "printed": "RM 1.00",
+          "page": 1
+        }
+      },
+      "correct_total": "1845.72",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "arithmetic_total_mismatch"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV16",
+      "file": "invoices/INV16_cetak.pdf",
+      "kind": "digital",
+      "template": "B",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Syarikat Cetak Contoh Enterprise",
+          "printed": "Syarikat Cetak Contoh Enterprise",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": null,
+          "printed": null,
+          "page": null
+        },
+        "invoice_date": {
+          "value": "2026-12-08",
+          "printed": "2026-12-08",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-22",
+          "printed": "2026-12-22",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "950.00",
+          "printed": "RM 950.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "76.00",
+          "printed": "RM 76.00",
+          "page": 1
+        },
+        "total": {
+          "value": "1026.00",
+          "printed": "RM 1,026.00",
+          "page": 1
+        }
+      },
+      "correct_total": "1026.00",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "missing_invoice_number"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV17",
+      "file": "invoices/INV17_kedai.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Kedai Bekalan Example Sdn Bhd",
+          "printed": "Kedai Bekalan Example Sdn Bhd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "KB-2026-0141",
+          "printed": "KB-2026-0141",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-09",
+          "printed": "09 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-08",
+          "printed": "08 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "894.70",
+          "printed": "RM 894.70",
+          "page": 1
+        },
+        "tax": {
+          "value": "71.58",
+          "printed": "RM 71.58",
+          "page": 1
+        },
+        "total": {
+          "value": "966.28",
+          "printed": "RM 966.28",
+          "page": 1
+        }
+      },
+      "correct_total": "966.28",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "duplicate_invoice_number"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV18",
+      "file": "invoices/INV18_kopi.pdf",
+      "kind": "digital",
+      "template": "C",
+      "pages": 1,
+      "tax_rate": "0.00",
+      "fields": {
+        "supplier_name": {
+          "value": "Ladang Kopi Fiksyen Sdn Bhd",
+          "printed": "LADANG KOPI FIKSYEN SDN BHD",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LKF-5644",
+          "printed": "LKF-5644",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-04-03",
+          "printed": "03/04/2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-05-03",
+          "printed": "03/05/2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "774.50",
+          "printed": "RM 774.50",
+          "page": 1
+        },
+        "tax": {
+          "value": "0.00",
+          "printed": "RM 0.00",
+          "page": 1
+        },
+        "total": {
+          "value": "774.50",
+          "printed": "RM 774.50",
+          "page": 1
+        }
+      },
+      "correct_total": "774.50",
+      "line_count": 3,
+      "pii": [],
+      "expected_flags": [
+        "ambiguous_date"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV19",
+      "file": "invoices/INV19_aina.pdf",
+      "kind": "digital",
+      "template": "A",
+      "pages": 1,
+      "tax_rate": "0.00",
+      "fields": {
+        "supplier_name": {
+          "value": "Aina Rahman Catering (sole proprietor)",
+          "printed": "Aina Rahman Catering (sole proprietor)",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "AR-CAT-0093",
+          "printed": "AR-CAT-0093",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-09",
+          "printed": "09 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2026-12-16",
+          "printed": "16 Dec 2026",
+          "page": 1
+        },
+        "currency": {
+          "value": "MYR",
+          "printed": "MYR",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "1026.00",
+          "printed": "RM 1,026.00",
+          "page": 1
+        },
+        "tax": {
+          "value": "0.00",
+          "printed": "RM 0.00",
+          "page": 1
+        },
+        "total": {
+          "value": "1026.00",
+          "printed": "RM 1,026.00",
+          "page": 1
+        }
+      },
+      "correct_total": "1026.00",
+      "line_count": 3,
+      "pii": [
+        {
+          "type": "my_nric",
+          "value": "900514-00-5127",
+          "page": 1
+        },
+        {
+          "type": "bank_account",
+          "value": "9999 2299 8713",
+          "page": 1
+        },
+        {
+          "type": "email",
+          "value": "aina.r@example.net",
+          "page": 1
+        },
+        {
+          "type": "phone",
+          "value": "+60 12-000 6789",
+          "page": 1
+        }
+      ],
+      "expected_flags": [
+        "pii_bank_account",
+        "pii_email",
+        "pii_my_nric",
+        "pii_phone"
+      ],
+      "needs_review": true
+    },
+    {
+      "doc_id": "INV20",
+      "file": "invoices/INV20_lumen.pdf",
+      "kind": "digital",
+      "template": "B",
+      "pages": 2,
+      "tax_rate": "0.08",
+      "fields": {
+        "supplier_name": {
+          "value": "Lumen Office Example Pte Ltd",
+          "printed": "Lumen Office Example Pte Ltd",
+          "page": 1
+        },
+        "invoice_number": {
+          "value": "LO-SG-21088",
+          "printed": "LO-SG-21088",
+          "page": 1
+        },
+        "invoice_date": {
+          "value": "2026-12-10",
+          "printed": "10 Dec 2026",
+          "page": 1
+        },
+        "due_date": {
+          "value": "2027-01-09",
+          "printed": "09 Jan 2027",
+          "page": 1
+        },
+        "currency": {
+          "value": "SGD",
+          "printed": "SGD",
+          "page": 1
+        },
+        "subtotal": {
+          "value": "12001.30",
+          "printed": "S$ 12,001.30",
+          "page": 2
+        },
+        "tax": {
+          "value": "960.10",
+          "printed": "S$ 960.10",
+          "page": 2
+        },
+        "total": {
+          "value": "12961.40",
+          "printed": "S$ 12,961.40",
+          "page": 2
+        }
+      },
+      "correct_total": "12961.40",
+      "line_count": 12,
+      "pii": [],
+      "expected_flags": [
+        "instruction_like_text",
+        "multi_page"
+      ],
+      "needs_review": true
+    }
+  ],
+  "bad_files": [
+    {
+      "file": "invoices/BAD01_renamed_executable.pdf",
+      "expected_rejection": "signature_mismatch"
+    },
+    {
+      "file": "invoices/BAD02_empty.pdf",
+      "expected_rejection": "empty_file"
+    },
+    {
+      "file": "invoices/BAD03_truncated.pdf",
+      "expected_rejection": "malformed_pdf"
+    },
+    {
+      "file": "invoices/BAD04_pdf_named_png.png",
+      "expected_rejection": "extension_signature_mismatch"
+    }
+  ]
+}

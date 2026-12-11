@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 860" font-family="Segoe UI, Arial, sans-serif" font-size="13">
+  <title>AI Document Intelligence: dashboard sketch (wireframe)</title>
+  <style>
+    .frame { fill: #ffffff; stroke: #555; stroke-width: 1.5; }
+    .box { fill: #f1f1f1; stroke: #888; stroke-width: 1; }
+    .dash { fill: none; stroke: #888; stroke-width: 1; stroke-dasharray: 5 4; }
+    .page { fill: #ffffff; stroke: #999; stroke-width: 1; }
+    .hl { fill: #fff3c4; stroke: #c9a200; stroke-width: 1; }
+    .h { font-size: 18px; font-weight: 600; fill: #222; }
+    .t { fill: #333; }
+    .s { font-size: 11px; fill: #666; }
+    .note { font-size: 12px; fill: #1f5fbf; }
+    .warn { fill: #fde2e2; stroke: #c0392b; stroke-width: 1; }
+    .ok { fill: #dff3e3; stroke: #2e7d32; stroke-width: 1; }
+    .bar { fill: #bdbdbd; }
+  </style>
+  <rect width="1240" height="860" fill="#fafafa"/>
+  <text x="20" y="32" class="h">Dashboard sketch: the upload-to-review workflow first, before any styling</text>
+  <text x="20" y="54" class="s">Wireframe for phase 1 (supplier invoices only). Blue notes = the question a box answers and who may see it. Every value is synthetic.</text>
+
+  <!-- ===== 1. Upload center ===== -->
+  <rect x="20" y="72" width="390" height="370" class="frame"/>
+  <rect x="20" y="72" width="390" height="30" class="box"/>
+  <text x="32" y="92" class="t">DocIntel · Org ▾ · Uploader · Sign out</text>
+  <text x="32" y="128" class="h">1. Upload center</text>
+  <rect x="40" y="142" width="350" height="110" class="dash"/>
+  <text x="120" y="190" class="t">Drop invoices here or Browse</text>
+  <text x="70" y="212" class="s">PDF, PNG, JPEG, TIFF · max 10 MB · max 10 pages</text>
+  <text x="40" y="276" class="t">Supplier (optional) ▾      Notes</text>
+  <rect x="40" y="290" width="350" height="22" class="ok"/>
+  <text x="48" y="305" class="s">INV01_kedai.pdf · checked · stored privately · queued</text>
+  <rect x="40" y="318" width="350" height="22" class="warn"/>
+  <text x="48" y="333" class="s">BAD01.pdf · refused: file content is not a PDF (not stored)</text>
+  <rect x="40" y="346" width="350" height="22" class="box"/>
+  <text x="48" y="361" class="s">INV09_kedai.jpg · uploading 64% ▮▮▮▮▮▮▯▯▯</text>
+  <text x="40" y="396" class="note">Is my file accepted, and where is it now?</text>
+  <text x="40" y="414" class="note">Uploader sees own files only. Refusals say why, in plain words.</text>
+  <text x="40" y="432" class="note">Files never become public; link to a file needs a fresh check.</text>
+
+  <!-- ===== 2. Document register ===== -->
+  <rect x="430" y="72" width="790" height="370" class="frame"/>
+  <text x="442" y="100" class="h">2. Document register</text>
+  <rect x="442" y="112" width="250" height="24" class="box"/><text x="450" y="128" class="s">Search name / supplier / invoice no.</text>
+  <rect x="700" y="112" width="110" height="24" class="box"/><text x="708" y="128" class="s">Status ▾</text>
+  <rect x="816" y="112" width="110" height="24" class="box"/><text x="824" y="128" class="s">Date ▾</text>
+  <rect x="932" y="112" width="110" height="24" class="box"/><text x="940" y="128" class="s">Needs review ▾</text>
+  <text x="442" y="160" class="t" font-weight="600">File            Supplier                 Invoice no.     Total          Status            Why review</text>
+  <line x1="442" y1="168" x2="1200" y2="168" stroke="#bbb"/>
+  <text x="442" y="190" class="t">INV01.pdf     Kedai Bekalan Example    KB-2026-0141    RM 6,888.24    ✓ completed</text>
+  <text x="442" y="214" class="t">INV15.pdf     Kedai Bekalan Example    KB-2026-0181    RM 1.00          ⚑ needs review   total ≠ subtotal + tax</text>
+  <text x="442" y="238" class="t">INV19.pdf     Aina Rahman Catering     AR-CAT-0093     RM 1,026.00    ⚑ needs review   personal data (masked)</text>
+  <text x="442" y="262" class="t">INV14.pdf     (processing)                                                  ⟳ extracting       page 1 of 1</text>
+  <text x="442" y="286" class="t">INV07.pdf     —                                                               ✕ failed           OCR timed out · Retry</text>
+  <text x="442" y="310" class="s">20 per page · ‹ 1 2 › · queued 1 · processing 1 · failed 1 · needs review 6 · completed 11</text>
+  <text x="442" y="350" class="note">Which invoices are stuck, failed or waiting for a person, and why?</text>
+  <text x="442" y="368" class="note">Reviewers and compliance see the org's documents; viewers see completed ones only.</text>
+  <text x="442" y="386" class="note">Failure reason is safe text (no document content); retry never creates a second record.</text>
+
+  <!-- ===== 3. Review screen ===== -->
+  <rect x="20" y="460" width="790" height="380" class="frame"/>
+  <text x="32" y="488" class="h">3. Review: original page beside the extracted fields</text>
+  <rect x="32" y="500" width="330" height="300" class="page"/>
+  <text x="44" y="522" class="t" font-weight="600">Kedai Bekalan Example Sdn Bhd   TAX INVOICE</text>
+  <rect x="42" y="534" width="170" height="16" class="hl"/>
+  <text x="46" y="546" class="s">Invoice No.: KB-2026-0181</text>
+  <text x="46" y="566" class="s">Invoice Date: 08 Dec 2026</text>
+  <line x1="44" y1="600" x2="350" y2="600" stroke="#ccc"/>
+  <text x="46" y="620" class="s">… line items …</text>
+  <text x="200" y="700" class="s">Subtotal   RM 1,709.00</text>
+  <text x="200" y="718" class="s">SST 8%      RM 136.72</text>
+  <rect x="196" y="726" width="150" height="16" class="hl"/>
+  <text x="200" y="738" class="s">TOTAL       RM 1.00</text>
+  <text x="44" y="790" class="s">Page 1 of 1 · zoom · rotate</text>
+  <text x="380" y="516" class="t" font-weight="600">Field          Value               Conf.   Source</text>
+  <text x="380" y="540" class="t">Supplier       Kedai Bekalan Ex…   0.97    p1</text>
+  <text x="380" y="562" class="t">Invoice no.    KB-2026-0181         0.95    p1 ▸</text>
+  <text x="380" y="584" class="t">Invoice date  2026-12-08            0.93    p1</text>
+  <text x="380" y="606" class="t">Currency       MYR                     0.99    p1</text>
+  <text x="380" y="628" class="t">Subtotal       1,709.00               0.94    p1</text>
+  <text x="380" y="650" class="t">Tax             136.72                  0.94    p1</text>
+  <rect x="376" y="658" width="420" height="22" class="warn"/>
+  <text x="380" y="674" class="t">Total            1.00 ✎                 0.92    p1 ▸  rule: ≠ 1,845.72</text>
+  <text x="380" y="704" class="s">Model: extractor v1 · OCR: digital text layer · checks by code, not AI</text>
+  <rect x="380" y="716" width="90" height="26" class="ok"/><text x="394" y="733" class="t">Approve</text>
+  <rect x="478" y="716" width="90" height="26" class="warn"/><text x="496" y="733" class="t">Reject</text>
+  <rect x="576" y="716" width="180" height="26" class="box"/><text x="586" y="733" class="t">Reason for change ▾</text>
+  <text x="380" y="768" class="note">Is each value right? Click ▸ to highlight where it came from.</text>
+  <text x="380" y="786" class="note">Confidence (model) and severity (business rule) are shown apart.</text>
+  <text x="380" y="804" class="note">Edits keep old value, new value, reviewer, time and reason.</text>
+  <text x="380" y="822" class="note">Total ≥ 50,000 or a changed total/supplier/bank needs a 2nd reviewer.</text>
+
+  <!-- ===== 4. Analytics & quality ===== -->
+  <rect x="830" y="460" width="390" height="380" class="frame"/>
+  <text x="842" y="488" class="h">4. Analytics &amp; quality</text>
+  <rect x="842" y="500" width="115" height="60" class="box"/><text x="850" y="522" class="s">Received (30 d)</text><text x="850" y="546" class="h">20</text>
+  <rect x="965" y="500" width="115" height="60" class="box"/><text x="973" y="522" class="s">Review rate</text><text x="973" y="546" class="h">40%</text>
+  <rect x="1088" y="500" width="115" height="60" class="box"/><text x="1096" y="522" class="s">p95 time</text><text x="1096" y="546" class="h">— s</text>
+  <text x="842" y="586" class="t" font-weight="600">Field exact match (test pack, n = 20)</text>
+  <text x="842" y="608" class="s">invoice_number</text><rect x="960" y="598" width="200" height="12" class="bar"/>
+  <text x="842" y="628" class="s">invoice_date</text><rect x="960" y="618" width="190" height="12" class="bar"/>
+  <text x="842" y="648" class="s">total</text><rect x="960" y="638" width="196" height="12" class="bar"/>
+  <text x="842" y="668" class="s">supplier_name</text><rect x="960" y="658" width="180" height="12" class="bar"/>
+  <text x="842" y="696" class="s">Bars are placeholders until phase 5 measures them.</text>
+  <text x="842" y="724" class="t">Why sent to review: total mismatch · PII ·</text>
+  <text x="842" y="742" class="t">duplicate · missing field · low OCR quality</text>
+  <text x="842" y="780" class="note">Is extraction getting better, and where does review time go?</text>
+  <text x="842" y="798" class="note">Analysts and compliance: counts and rates only, no file</text>
+  <text x="842" y="816" class="note">names or values. Numbers from Snowflake approved views.</text>
+</svg>

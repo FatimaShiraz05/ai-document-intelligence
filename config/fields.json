@@ -1,0 +1,55 @@
+{
+  "category": "supplier_invoice",
+  "version": "1.0",
+  "upload": {
+    "allowed_types": {
+      "application/pdf": {"extensions": [".pdf"], "signature_hex": "25504446"},
+      "image/png": {"extensions": [".png"], "signature_hex": "89504e47"},
+      "image/jpeg": {"extensions": [".jpg", ".jpeg"], "signature_hex": "ffd8ff"},
+      "image/tiff": {"extensions": [".tif", ".tiff"], "signature_hex": ["49492a00", "4d4d002a"]}
+    },
+    "max_bytes": 10485760,
+    "max_pages": 10
+  },
+  "currencies": ["MYR", "SGD", "USD"],
+  "tax_rates": [0.0, 0.05, 0.06, 0.08, 0.09, 0.10],
+  "amount_tolerance": 0.01,
+  "fields": [
+    {"name": "supplier_name", "type": "text", "required": true, "sensitive": false,
+     "rule": "non-empty; matched against the supplier list for the organization when one exists"},
+    {"name": "invoice_number", "type": "text", "required": true, "sensitive": false,
+     "rule": "non-empty; unique per supplier within the organization (duplicates are flagged)"},
+    {"name": "invoice_date", "type": "date", "required": true, "sensitive": false,
+     "rule": "valid calendar date; not more than 30 days in the future; ambiguous day/month order is flagged"},
+    {"name": "due_date", "type": "date", "required": false, "sensitive": false,
+     "rule": "if present, on or after invoice_date"},
+    {"name": "currency", "type": "code", "required": true, "sensitive": false,
+     "rule": "one of the allowed currencies; RM is normalised to MYR and S$ to SGD"},
+    {"name": "subtotal", "type": "amount", "required": true, "sensitive": false,
+     "rule": "equals the sum of line amounts within the tolerance"},
+    {"name": "tax", "type": "amount", "required": true, "sensitive": false,
+     "rule": "subtotal x an allowed tax rate within the tolerance; 0 allowed"},
+    {"name": "total", "type": "amount", "required": true, "sensitive": false,
+     "rule": "subtotal + tax within the tolerance"}
+  ],
+  "pii": [
+    {"name": "my_nric", "label": "Malaysian IC number", "mask": "######-##-####", "severity": "high"},
+    {"name": "bank_account", "label": "Bank account number", "mask": "last 4 digits only", "severity": "high"},
+    {"name": "email", "label": "Personal email address", "mask": "first letter + domain", "severity": "medium"},
+    {"name": "phone", "label": "Phone number", "mask": "last 4 digits only", "severity": "medium"}
+  ],
+  "review_triggers": [
+    "a required field is missing",
+    "field confidence below 0.80",
+    "total, subtotal or tax arithmetic does not add up",
+    "duplicate invoice number for the same supplier",
+    "ambiguous date (day and month both 12 or less, written with slashes)",
+    "high-severity PII detected",
+    "OCR page quality warning (rotation, low contrast, unreadable page)",
+    "text that looks like instructions to an AI system"
+  ],
+  "second_approval": [
+    "total of 50,000 or more (any currency; no exchange rates are used)",
+    "a reviewer changed the total, the supplier or the bank account"
+  ]
+}
