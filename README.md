@@ -70,6 +70,8 @@ After OCR, each document becomes a structured invoice record ([docintel/extract.
 (112/112 digital, 47/48 scanned), all 19 planted problems flagged, 4/4 personal-data values found, every value has
 page + box evidence, and no invoice that needed review was let through. The one wrong value (`$CC/12/0031`, an OCR
 misread) has confidence 0.17 and is sent to a person.
+Those numbers are from Tesseract 5.4. Ubuntu's Tesseract (used in CI) reads the faded scan worse (a few values
+and line items missed). The tests only accept that if every such invoice still goes to review, and it does.
 
 ## Phase 4: OCR and page evidence
 
