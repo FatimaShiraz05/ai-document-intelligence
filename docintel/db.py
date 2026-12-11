@@ -1,0 +1,104 @@
+"""App database (SQLite in this demo). Every document row carries org_id: the tenant boundary.
+
+Audit events are append-only: SQLite triggers refuse UPDATE and DELETE.
+One connection per thread (FastAPI runs sync routes in a thread pool; a shared sqlite3 connection is not safe there).
+"""
+import sqlite3
+import threading
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS organizations (org_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users (user_id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT, status TEXT NOT NULL,
+    firebase_uid TEXT);
+CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL REFERENCES users(user_id),
+    org_id TEXT NOT NULL REFERENCES organizations(org_id), role TEXT NOT NULL, status TEXT NOT NULL,
+    PRIMARY KEY (user_id, org_id));
+CREATE TABLE IF NOT EXISTS revoked_tokens (jti TEXT PRIMARY KEY, revoked_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS documents (
+    doc_id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(org_id), owner_id TEXT NOT NULL,
+    original_name TEXT NOT NULL, ext TEXT NOT NULL, declared_size INTEGER NOT NULL, declared_mime TEXT,
+    mime TEXT, size_bytes INTEGER, pages INTEGER, sha256 TEXT, object_key TEXT NOT NULL,
+    status TEXT NOT NULL, reason_code TEXT, reason TEXT, duplicate_of TEXT, notes TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS documents_org_created ON documents (org_id, created_at);
+CREATE INDEX IF NOT EXISTS documents_org_status ON documents (org_id, status);
+CREATE INDEX IF NOT EXISTS documents_org_sha ON documents (org_id, sha256);
+
+CREATE TABLE IF NOT EXISTS audit_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT, org_id TEXT,
+    action TEXT NOT NULL, resource TEXT, outcome TEXT NOT NULL, detail TEXT);
+CREATE INDEX IF NOT EXISTS audit_org_ts ON audit_events (org_id, ts);
+CREATE INDEX IF NOT EXISTS audit_resource ON audit_events (resource);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+"""
+
+
+def _open(path):
+    con = sqlite3.connect(path, check_same_thread=False, timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 15000")
+    return con
+
+
+def connect(path):
+    if path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    con = _open(path)
+    if path != ":memory:":
+        con.execute("PRAGMA journal_mode = WAL")
+    con.executescript(SCHEMA)
+    return con
+
+
+class PerThreadConnection:
+    """Looks like one sqlite3 connection, but each thread gets its own."""
+
+    def __init__(self, path):
+        self._path, self._local = path, threading.local()
+        self._local.con = connect(path)
+
+    def _con(self):
+        c = getattr(self._local, "con", None)
+        if c is None:
+            c = self._local.con = _open(self._path)
+        return c
+
+    def __getattr__(self, name):
+        return getattr(self._con(), name)
+
+    def __enter__(self):
+        return self._con().__enter__()
+
+    def __exit__(self, *exc):
+        return self._con().__exit__(*exc)
+
+
+DEMO_ORGS = [("org-a", "Bekalan Kopi Example Sdn Bhd"), ("org-b", "Kedai Runcit Contoh Enterprise")]
+DEMO_USERS = [  # (user_id, name, email, status, [(org, role)])  -- all fictional
+    ("u-nurul", "Nurul (uploader)", "nurul@example.com", "active", [("org-a", "uploader")]),
+    ("u-amir", "Amir (uploader)", "amir@example.com", "active", [("org-a", "uploader")]),
+    ("u-ravi", "Ravi (reviewer)", "ravi@example.com", "active", [("org-a", "reviewer")]),
+    ("u-meiling", "Mei Ling (compliance manager)", "meiling@example.com", "active", [("org-a", "compliance_manager")]),
+    ("u-hafiz", "Hafiz (org admin)", "hafiz@example.com", "active", [("org-a", "org_admin")]),
+    ("u-siti", "Siti (analyst)", "siti@example.com", "active", [("org-a", "analyst")]),
+    ("u-vikram", "Vikram (viewer)", "vikram@example.com", "active", [("org-a", "viewer")]),
+    ("u-tan", "Tan (uploader, other org)", "tan@example.com", "active", [("org-b", "uploader")]),
+    ("u-pat", "Pat (platform admin)", "pat@example.com", "active", [("org-a", "platform_admin"), ("org-b", "platform_admin")]),
+    ("u-zara", "Zara (deactivated)", "zara@example.com", "inactive", [("org-a", "uploader")]),
+]
+
+
+def seed_demo(con):
+    """Idempotent: fictional organisations and users for local runs and tests."""
+    with con:
+        for org_id, name in DEMO_ORGS:
+            con.execute("INSERT OR IGNORE INTO organizations VALUES (?,?, 'active')", (org_id, name))
+        for uid, name, email, status, ms in DEMO_USERS:
+            con.execute("INSERT OR IGNORE INTO users (user_id, email, name, status) VALUES (?,?,?,?)", (uid, email, name, status))
+            for org_id, role in ms:
+                con.execute("INSERT OR IGNORE INTO memberships VALUES (?,?,?, 'active')", (uid, org_id, role))

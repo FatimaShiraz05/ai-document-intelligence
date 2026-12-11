@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  AI Document Intelligence - private source-document bucket (phase 2). Public access blocked, encrypted at rest,
+  TLS only, versioned, unfinished uploads cleaned up. Only the app's role may read or write objects.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [staging, production]
+    Default: staging
+  AppOrigin:
+    Type: String
+    Description: The web app origin allowed to POST uploads from the browser, e.g. https://xxxx.cloudfront.net
+    AllowedPattern: "^https://[a-z0-9.-]+$"
+  AppRoleArn:
+    Type: String
+    Description: ARN of the IAM role the API runs as (the only principal allowed to read or write documents)
+
+Resources:
+  DocumentsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-unfinished-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!Ref AppOrigin]
+            AllowedMethods: [POST]
+            AllowedHeaders: ["*"]
+            MaxAge: 300
+      Tags:
+        - Key: project
+          Value: ai-document-intelligence
+        - Key: env
+          Value: !Ref Env
+
+  DocumentsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DocumentsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DocumentsBucket.Arn
+              - !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyUnencryptedUploads
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              "Null":
+                s3:x-amz-server-side-encryption: "true"
+          - Sid: DenyKeysOutsideTenantLayout
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            NotResource: !Sub "${DocumentsBucket.Arn}/org/*"
+          - Sid: AppRoleOnly
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+            Resource: !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              StringNotEquals:
+                aws:PrincipalArn: !Ref AppRoleArn
+
+  AppDocumentsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: What the API role may do with source documents - nothing else in the account.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+            Resource: !Sub "${DocumentsBucket.Arn}/org/*"
+          - Effect: Allow
+            Action: ["s3:GetBucketPublicAccessBlock", "s3:GetEncryptionConfiguration"]
+            Resource: !GetAtt DocumentsBucket.Arn
+
+Outputs:
+  BucketName:
+    Value: !Ref DocumentsBucket
+  AppPolicyArn:
+    Description: Attach to the API role
+    Value: !Ref AppDocumentsPolicy

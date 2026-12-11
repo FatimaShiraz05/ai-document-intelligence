@@ -3,7 +3,40 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: phase 1 of 8 (scope and test data) is done.** No app code yet, and nothing is deployed.
+**Status: phases 1 and 2 of 8 are done** (scope and test data; upload center and document register). Runs locally;
+nothing is deployed yet. No text extraction yet.
+
+## Run it locally
+
+```
+pip install -r requirements-dev.txt
+cd frontend && npm ci && npm run build && cd ..
+python run_local.py            # http://127.0.0.1:8820
+```
+
+Sign in as one of the fictional demo users (no passwords; this demo sign-in only exists on a local machine and is
+switched off in staging and production, which use Firebase Authentication).
+
+## Phase 2: upload center and document register
+
+The upload works the same way for local disk and for Amazon S3:
+
+1. The browser asks to upload. The server checks the role, the file name, extension, announced size and type, creates
+   a document record, and returns an upload target bound to that one record: an S3 presigned POST that fixes the key,
+   type, size range and encryption (5 minutes), or a signed local link.
+2. The browser sends the bytes straight to the target. Nothing is ever public.
+3. The server reads what arrived and checks it: file signature, extension and type agree, size matches, PDF opens,
+   is not encrypted and has no scripts, launch actions or embedded files, images decode fully, at most 10 pages.
+   A bad file is deleted and the record keeps the reason, in plain words. A good file becomes `stored`;
+   an identical earlier file is marked as a duplicate.
+
+| Control | How |
+|---|---|
+| Private storage | Keys `org/<org>/doc/<id>/source.ext` (never the user's file name). [aws/storage.yaml](aws/storage.yaml): public access blocked, encryption required, TLS only, only the app role may read or write. |
+| Short-lived links | Download links are issued after the permission check and expire in 60 seconds; served as attachments. |
+| Tenant isolation | Every query is filtered by organisation; another organisation's document answers "not found" and is audited. |
+| Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
+| Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
 
 ## Phase 1 deliverables
 
@@ -37,14 +70,17 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-The 67 tests check the pack itself: every printed value is on the page the ground truth says, scans have no text
+132 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
-and the bad files fail the signature check.
+and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
+the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
+size or type; reused, expired, forged and wrong-purpose links; role and organisation boundaries; search, filters and
+pages; parallel uploads; the append-only audit log; and the S3 adapter against a local fake S3 (no AWS account used).
 
 ## Plan
 
 1. Scope and test data (done)
-2. Upload center and document register (private storage)
+2. Upload center and document register, private storage (done)
 3. Background processing with a queue, retries and a dead-letter queue
 4. OCR with page-level evidence
 5. Field extraction, PII detection and masking, rule checks
