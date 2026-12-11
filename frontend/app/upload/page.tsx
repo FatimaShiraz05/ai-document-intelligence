@@ -99,7 +99,7 @@ export default function UploadPage() {
                 <span>{r.docId && r.state === "stored" ? <Link href={`/document/?id=${r.docId}`}>{r.name}</Link> : r.name}
                   <span className="small muted"> · {bytes(r.size)}{r.pages ? ` · ${r.pages} page${r.pages > 1 ? "s" : ""}` : ""}</span></span>
                 <Chip cls={r.state === "stored" ? "stored" : r.state === "rejected" ? "rejected" : "checking"}>
-                  {{ checking: "checking", uploading: `uploading ${r.pct}%`, verifying: "verifying file", stored: "stored privately", rejected: "refused" }[r.state]}
+                  {{ checking: "checking", uploading: `uploading ${r.pct}%`, verifying: "verifying file", stored: "stored privately · queued", rejected: "refused" }[r.state]}
                 </Chip>
                 {r.state === "uploading" && <div className="bar"><i style={{ width: r.pct + "%" }} /></div>}
                 {r.state === "rejected" && <div className="why bad">{r.message} The file was not kept.</div>}
@@ -108,8 +108,8 @@ export default function UploadPage() {
             ))}
           </div>
         )}
-        <p className="small muted" style={{ marginTop: 14 }}>What happens next: in this phase files are stored and listed in the{" "}
-          <Link href="/documents/">document register</Link>. Text extraction and review come in later phases.
+        <p className="small muted" style={{ marginTop: 14 }}>What happens next: each stored file is processed in the background; follow it in the{" "}
+          <Link href="/documents/">document register</Link>. OCR, fields and review come in later phases.
 </p>
       </>
     )}</Shell>

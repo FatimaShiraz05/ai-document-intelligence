@@ -10,6 +10,7 @@ export type Me = { user_id: string; name: string; email: string; orgs: Org[]; li
 export const NAV: [string, string, string | string[]][] = [
   ["upload", "Upload center", "upload"],
   ["documents", "Document register", "view_register"],
+  ["processing", "Processing status", "view_jobs"],
   ["integrations", "Integrations", "view_integrations"],
   ["audit", "Security & audit", "view_audit"],
 ];

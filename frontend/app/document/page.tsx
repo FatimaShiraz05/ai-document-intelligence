@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import Shell from "@/components/Shell";
-import { Chip, ErrorBox, Loading, bytes, label, useLoad, when } from "@/components/ui";
+import { Chip, ErrorBox, Loading, bytes, label, useLoad, usePoll, when } from "@/components/ui";
 import { api, post } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
@@ -11,6 +11,7 @@ function Doc({ id }: { id: string }) {
   const s = useSession();
   const { data: d, error, reload } = useLoad<any>(() => api(`/api/documents/${encodeURIComponent(id)}`), [id, s.org]);
   const [linkErr, setLinkErr] = useState<any>(null);
+  usePoll(!!d && ["queued", "processing"].includes(d.status), reload);
   const open = async () => {
     setLinkErr(null);
     try { const l = await post<any>(`/api/documents/${encodeURIComponent(id)}/link`); location.assign(l.url); setTimeout(reload, 800); }
@@ -52,7 +53,28 @@ function Doc({ id }: { id: string }) {
           ))}</tbody></table>
         </div>
       </div>
-      <p className="small muted" style={{ marginTop: 14 }}>Text extraction, fields and review arrive in phases 3 to 6.</p>
+      {d.job && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <h2>Processing</h2>
+          <p className="row"><Chip cls={d.job.status} /><span className="small muted">attempt {d.job.attempts} of {d.job.max_attempts}
+            {d.job.retry_count ? ` · retried by hand ${d.job.retry_count}×` : ""} · pipeline <code>{d.job.pipeline_version}</code></span></p>
+          {d.job.error_message && <div className={"banner " + (d.job.status === "retrying" ? "warn" : "bad")}>{d.job.error_message}</div>}
+          <table className="timeline"><thead><tr><th>Attempt</th><th>Stage</th><th>Started</th><th className="num">Seconds</th><th>Result</th></tr></thead>
+            <tbody>{d.job.stages.map((st: any, i: number) => (
+              <tr key={i}><td>{st.attempt}</td><td>{label(st.stage)}</td><td className="small">{when(st.started_at)}</td>
+                <td className="num">{st.seconds == null ? "…" : st.seconds.toFixed(3)}</td>
+                <td>{st.outcome ? <Chip cls={st.outcome}>{st.outcome === "ok" ? "ok" : label(st.error_category)}</Chip> : "running"}</td></tr>
+            ))}</tbody></table>
+          {d.pages_out.length > 0 && <>
+            <h3>Pages</h3>
+            <table><tbody>{d.pages_out.map((p: any) => (
+              <tr key={p.page}><td>Page {p.page}</td>
+                <td>{p.method === "pdf_text_layer" ? `text found in the PDF · ${p.char_count} characters` : "no text layer: a scan, OCR comes in phase 4"}</td></tr>
+            ))}</tbody></table>
+          </>}
+        </div>
+      )}
+      <p className="small muted" style={{ marginTop: 14 }}>The original-page viewer, OCR, fields and review arrive in phases 4 to 6.</p>
     </>
   );
 }

@@ -9,11 +9,12 @@ export const bytes = (n?: number | null) =>
 export const when = (ts?: string | null) => (ts ? new Date(ts).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" }) : "–");
 
 const ICON: Record<string, string> = {
-  rejected: "✕", denied: "✕", failed: "✕", awaiting_upload: "●", checking: "⟳", cancelled: "–",
-  stored: "✓", completed: "✓", allowed: "✓", ok: "✓",
+  rejected: "✕", denied: "✕", failed: "✕", dead: "✕", error: "✕", awaiting_upload: "●", checking: "⟳", cancelled: "–",
+  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
 };
-const TONE: Record<string, string> = { rejected: "bad", denied: "bad", failed: "bad", awaiting_upload: "warn", checking: "warn",
-  cancelled: "neu", stored: "good", completed: "good", allowed: "good", ok: "good" };
+const TONE: Record<string, string> = { rejected: "bad", denied: "bad", failed: "bad", dead: "bad", error: "bad",
+  awaiting_upload: "warn", checking: "warn", retrying: "warn", queued: "neu", processing: "neu", cancelled: "neu",
+  stored: "good", processed: "good", succeeded: "good", completed: "good", allowed: "good", ok: "good" };
 /** Status label: icon + words, never colour alone. */
 export function Chip({ cls, children }: { cls: string; children?: React.ReactNode }) {
   return <span className={"chip " + (TONE[cls] || "neu")}>{ICON[cls] ? ICON[cls] + " " : ""}{children ?? label(cls)}</span>;
@@ -30,6 +31,16 @@ export function ErrorBox({ error }: { error: any }) {
   const msg = s === 403 ? "You do not have permission to see this." : s === 404 ? "Not found (or not available to you)."
     : "Something went wrong: " + (error?.message || String(error));
   return <div className="banner bad" role="alert">{msg}</div>;
+}
+
+/** Calls f every `ms` while `on` is true (used to follow background jobs). */
+export function usePoll(on: boolean, f: () => void, ms = 2500) {
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(f, ms);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, ms]);
 }
 
 /** Loads data for a page; reload() fetches again. */

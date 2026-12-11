@@ -26,6 +26,27 @@ CREATE INDEX IF NOT EXISTS documents_org_created ON documents (org_id, created_a
 CREATE INDEX IF NOT EXISTS documents_org_status ON documents (org_id, status);
 CREATE INDEX IF NOT EXISTS documents_org_sha ON documents (org_id, sha256);
 
+-- Phase 3: asynchronous processing. One job per document and pipeline version (the idempotency key).
+CREATE TABLE IF NOT EXISTS processing_jobs (
+    job_id TEXT PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents(doc_id), org_id TEXT NOT NULL,
+    pipeline_version TEXT NOT NULL, status TEXT NOT NULL, stage TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL, created_at TEXT NOT NULL, queued_at TEXT, started_at TEXT, finished_at TEXT,
+    lease_until REAL, worker_id TEXT, error_category TEXT, error_message TEXT, retried_by TEXT, retry_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (doc_id, pipeline_version));
+CREATE INDEX IF NOT EXISTS jobs_org_status ON processing_jobs (org_id, status);
+CREATE TABLE IF NOT EXISTS job_stages (job_id TEXT NOT NULL, attempt INTEGER NOT NULL, stage TEXT NOT NULL,
+    started_at TEXT NOT NULL, finished_at TEXT, seconds REAL, outcome TEXT, error_category TEXT,
+    PRIMARY KEY (job_id, attempt, stage));
+CREATE TABLE IF NOT EXISTS page_outputs (doc_id TEXT NOT NULL, org_id TEXT NOT NULL, page INTEGER NOT NULL,
+    method TEXT NOT NULL, text TEXT, char_count INTEGER NOT NULL, pipeline_version TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (doc_id, page));
+-- Local stand-in for SQS (same semantics: visibility timeout, receive count, dead-letter queue).
+CREATE TABLE IF NOT EXISTS queue_messages (msg_id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
+    visible_at REAL NOT NULL, receive_count INTEGER NOT NULL DEFAULT 0, receipt TEXT, created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS queue_ready ON queue_messages (queue, visible_at);
+-- Demo-only fault switches (refused outside the demo environment).
+CREATE TABLE IF NOT EXISTS fault_injections (kind TEXT PRIMARY KEY, remaining INTEGER NOT NULL);
+
 CREATE TABLE IF NOT EXISTS audit_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT, org_id TEXT,
     action TEXT NOT NULL, resource TEXT, outcome TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_org_ts ON audit_events (org_id, ts);

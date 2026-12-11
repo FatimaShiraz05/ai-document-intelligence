@@ -35,7 +35,7 @@ def test_every_sample_invoice_is_accepted_and_stored_privately(login, appmod, in
     path = SAMPLES / inv["file"]
     code, d = nurul.upload(path.name, path.read_bytes())
     assert code == 200, d
-    assert d["status"] == "stored" and d["pages"] == inv["pages"] and d["size_bytes"] == path.stat().st_size
+    assert d["status"] == "queued" and d["pages"] == inv["pages"] and d["size_bytes"] == path.stat().st_size
     assert "object_key" not in d
     key = appmod.con.execute("SELECT object_key FROM documents WHERE doc_id=?", (d["doc_id"],)).fetchone()[0]
     assert key.startswith(f"org/org-a/doc/{d['doc_id']}/") and path.stem not in key
@@ -117,7 +117,7 @@ def test_duplicate_file_is_marked(login):
     nurul = login("u-nurul")
     _, first = nurul.upload("INV01.pdf", INV01)
     _, again = nurul.upload("INV01 copy.pdf", INV01)
-    assert again["status"] == "stored" and again["duplicate_of"] == first["doc_id"]
+    assert again["status"] == "queued" and again["duplicate_of"] == first["doc_id"]
 
 
 # ---------------------------------------------------------------- upload links
@@ -235,7 +235,7 @@ def test_search_filter_and_pagination(login):
     nurul.upload("broken.pdf", b"%PDF-1.4 broken")
     r = nurul.get("/api/documents?size=10&page=3").json()
     assert r["total"] == 25 and len(r["items"]) == 5
-    assert r["counts"] == {"stored": 24, "rejected": 1}
+    assert r["counts"] == {"queued": 24, "rejected": 1}
     assert nurul.get("/api/documents?status=rejected").json()["items"][0]["reason_code"] == "malformed_pdf"
     assert nurul.get("/api/documents?q=supplier_1").json()["total"] == 10
     assert nurul.get("/api/documents?q=100%25_").json()["total"] == 1         # % and _ are literal, not wildcards
@@ -247,7 +247,7 @@ def test_document_detail_has_history_without_contents(login, appmod):
     _, d = nurul.upload("INV19_aina.pdf", (SAMPLES / "invoices" / "INV19_aina.pdf").read_bytes())
     nurul.post(f"/api/documents/{d['doc_id']}/link")
     det = nurul.get(f"/api/documents/{d['doc_id']}").json()
-    assert [h["action"] for h in det["history"]] == ["upload_start", "upload", "open_file"]
+    assert [h["action"] for h in det["history"]] == ["upload_start", "upload", "job_queued", "open_file"]
     assert det["can_open_file"] is True
     dump = json.dumps([dict(r) for r in appmod.con.execute("SELECT * FROM audit_events")])
     for secret in ("900514-00-5127", "9999 2299 8713", "t=", "Bearer", "org/org-a/doc"):
@@ -272,7 +272,7 @@ def test_parallel_uploads(login):
     with ThreadPoolExecutor(6) as ex:
         results = list(ex.map(lambda p: nurul.upload(p.name, p.read_bytes()), files))
     assert all(c == 200 for c, _ in results)
-    assert nurul.get("/api/documents").json()["counts"] == {"stored": 12}
+    assert nurul.get("/api/documents").json()["counts"] == {"queued": 12}
 
 
 def test_link_signature_unit():
@@ -282,3 +282,15 @@ def test_link_signature_unit():
         with pytest.raises(security.AuthError):
             security.check_link("s" * 32, bad, "dl", "doc_1")
     time.sleep(0)
+
+
+def test_request_log_never_contains_link_tokens(login, client, caplog):
+    import logging
+    nurul = login("u-nurul")
+    with caplog.at_level(logging.INFO, logger="docintel.access"):
+        _, d = nurul.upload("INV01.pdf", INV01)
+        link = nurul.post(f"/api/documents/{d['doc_id']}/link").json()["url"]
+        client.get(link)
+    text = caplog.text
+    assert "/api/files/" in text and "/content" in text
+    assert "t=" not in text and link.split("t=")[1] not in text

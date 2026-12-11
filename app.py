@@ -14,8 +14,12 @@ Upload flow (same shape for local disk and S3):
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
+import statistics
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -23,7 +27,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from docintel import db, firebase_auth, security, storage, validation
+from docintel import db, firebase_auth, pipeline, queues, security, storage, validation
 from docintel.security import AuthError, audit, can
 
 ROOT = Path(__file__).resolve().parent
@@ -47,11 +51,38 @@ def make_storage():
     return storage.LocalStorage(os.environ.get("DOCINTEL_OBJECTS", str(ROOT / "data" / "objects")))
 
 
-app = FastAPI(title="AI Document Intelligence (demo)", version="0.2")
+app = FastAPI(title="AI Document Intelligence (demo)", version="0.3")
 con = db.PerThreadConnection(DB_PATH)
 if AUTH_MODE == "dev":
     db.seed_demo(con)
 STORE = make_storage()
+
+
+def make_queue():
+    if os.environ.get("DOCINTEL_QUEUE", "local") == "sqs":
+        return queues.SqsQueue(os.environ["DOCINTEL_QUEUE_URL"], os.environ.get("DOCINTEL_DLQ_URL"), region=os.environ.get("AWS_REGION"))
+    return queues.LocalQueue(con)
+
+
+QUEUE = make_queue()
+FAULTS_ALLOWED = ENV == "demo"
+WORKER = pipeline.Worker(con, STORE, QUEUE, backoff=(3, 6) if ENV == "demo" else (30, 120), faults=FAULTS_ALLOWED)
+HAS_FILE = ("stored", "queued", "processing", "processed", "failed", "completed")
+
+
+def _inline_worker():
+    """Local runs only: the same worker code that runs in AWS Lambda, polling the local queue in a thread."""
+    while True:
+        try:
+            if WORKER.run_once() is None:
+                time.sleep(0.5)
+        except Exception:                                   # noqa: BLE001 - keep the demo worker alive
+            logging.getLogger("docintel.worker").exception("worker loop error")
+            time.sleep(2)
+
+
+if os.environ.get("DOCINTEL_INLINE_WORKER") == "1":
+    threading.Thread(target=_inline_worker, name="inline-worker", daemon=True).start()
 
 
 @app.exception_handler(AuthError)
@@ -59,9 +90,15 @@ def _auth_error(request: Request, e: AuthError):
     return JSONResponse({"detail": e.message}, status_code=e.status)
 
 
+ACCESS_LOG = logging.getLogger("docintel.access")
+
+
 @app.middleware("http")
 async def _headers(request: Request, call_next):
+    start = time.time()
     r = await call_next(request)
+    # Our own access log: method, path and status only. Never the query string (it can hold signed links).
+    ACCESS_LOG.info("%s %s %s %.0fms", request.method, request.url.path, r.status_code, (time.time() - start) * 1000)
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
     r.headers["X-Frame-Options"] = "DENY"
@@ -313,6 +350,8 @@ def complete_upload(doc_id: str, c: Ctx = Depends(ctx)):
                duplicate_of=dup[0] if dup else None)
     audit(con, c.user_id, c.org_id, "upload", f"doc:{doc_id}", "allowed",
           {"pages": info["pages"], "bytes": len(data), "duplicate_of": dup[0] if dup else None})
+    job_id = pipeline.create_job(con, dict(con.execute("SELECT * FROM documents WHERE doc_id=?", (doc_id,)).fetchone()), QUEUE)
+    audit(con, c.user_id, c.org_id, "job_queued", f"doc:{doc_id}", "allowed", {"job_id": job_id})
     return public_doc(dict(con.execute("SELECT * FROM documents WHERE doc_id=?", (doc_id,)).fetchone()), user_names())
 
 
@@ -331,7 +370,7 @@ def cancel_upload(doc_id: str, c: Ctx = Depends(ctx)):
 
 
 # ------------------------------------------------------------------ register
-STATUSES = ("awaiting_upload", "checking", "stored", "rejected", "cancelled", "completed")
+STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "failed", "rejected", "cancelled", "completed")
 
 
 @app.get("/api/documents")
@@ -376,8 +415,11 @@ def document(doc_id: str, c: Ctx = Depends(ctx)):
                for r in con.execute("SELECT * FROM audit_events WHERE org_id=? AND resource=? ORDER BY event_id",
                                     (c.org_id, f"doc:{doc_id}"))]
     out = public_doc(d, names)
-    out["can_open_file"] = d["status"] in ("stored", "completed") and may_open(c, d)
+    out["can_open_file"] = d["status"] in HAS_FILE and may_open(c, d)
     out["history"] = history
+    out["job"] = job_view(c, doc_id)
+    out["pages_out"] = rows("SELECT page, method, char_count FROM page_outputs WHERE doc_id=? AND org_id=? ORDER BY page",
+                            doc_id, c.org_id)
     return out
 
 
@@ -396,7 +438,7 @@ def file_link(doc_id: str, c: Ctx = Depends(ctx)):
     """A link to the original file, valid for 60 seconds, issued only after the permission check."""
     c.require("view_register", f"doc:{doc_id}")
     d = c.document(doc_id, "open_file")
-    if d["status"] not in ("stored", "completed") or not may_open(c, d):
+    if d["status"] not in HAS_FILE or not may_open(c, d):
         audit(con, c.user_id, c.org_id, "open_file", f"doc:{doc_id}", "denied", {"role": c.role})
         raise HTTPException(403, "your role cannot open this file")
     tok = security.sign_link(SECRET, "dl", doc_id, c.org_id, storage.DOWNLOAD_SECONDS)
@@ -411,8 +453,8 @@ def file_content(doc_id: str, t: str = Query("")):
     if STORE.kind != "local":
         raise HTTPException(404)
     org_id = security.check_link(SECRET, t, "dl", doc_id)
-    d = con.execute("SELECT * FROM documents WHERE doc_id=? AND org_id=? AND status IN ('stored','completed')",
-                    (doc_id, org_id)).fetchone()
+    d = con.execute(f"SELECT * FROM documents WHERE doc_id=? AND org_id=? AND status IN ({','.join('?' * len(HAS_FILE))})",
+                    (doc_id, org_id, *HAS_FILE)).fetchone()
     data = STORE.get(d["object_key"], validation.MAX_BYTES) if d else None
     if data is None:
         raise HTTPException(404, "file not found")
@@ -450,8 +492,112 @@ def audit_log(c: Ctx = Depends(ctx), page: int = Query(1, ge=1), size: int = Que
 def integrations(c: Ctx = Depends(ctx)):
     c.require("view_integrations", "integrations")
     s = STORE.describe()
-    return {"storage": s, "ocr": {"status": "not connected yet (phase 4)"}, "queue": {"status": "not connected yet (phase 3)"},
+    return {"storage": s, "queue": _queue_stats(), "ocr": {"status": "not connected yet (phase 4)"},
             "warehouse": {"status": "not connected yet (phase 7)"}}
+
+
+# ------------------------------------------------------------------ processing jobs
+def job_view(c, doc_id):
+    j = con.execute("SELECT * FROM processing_jobs WHERE doc_id=? AND org_id=? ORDER BY created_at DESC LIMIT 1",
+                    (doc_id, c.org_id)).fetchone()
+    if not j:
+        return None
+    out = {k: j[k] for k in ("job_id", "status", "stage", "attempts", "max_attempts", "created_at", "started_at",
+                             "finished_at", "error_category", "error_message", "retry_count", "pipeline_version")}
+    out["stages"] = rows("SELECT attempt, stage, started_at, seconds, outcome, error_category FROM job_stages WHERE job_id=? "
+                         "ORDER BY attempt, rowid", j["job_id"])
+    return out
+
+
+def _seconds(a, b):
+    from datetime import datetime
+    f = lambda t: datetime.fromisoformat(t.replace("Z", "+00:00"))  # noqa: E731
+    return (f(b) - f(a)).total_seconds()
+
+
+JOB_STATUSES = ("queued", "processing", "retrying", "succeeded", "failed", "dead")
+
+
+@app.get("/api/jobs")
+def jobs(c: Ctx = Depends(ctx), status: str = "", page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100)):
+    c.require("view_jobs", "jobs")
+    where, args = "j.org_id=?", [c.org_id]
+    if status:
+        if status not in JOB_STATUSES:
+            raise HTTPException(422, "unknown status")
+        where += " AND j.status=?"
+        args.append(status)
+    total = con.execute(f"SELECT COUNT(*) FROM processing_jobs j WHERE {where}", args).fetchone()[0]
+    names = c.role in security.SEE_ALL_DOCUMENTS                     # platform admin: ids only, no file names
+    items = []
+    for r in con.execute(f"""SELECT j.*, d.original_name FROM processing_jobs j JOIN documents d USING (doc_id)
+                             WHERE {where} ORDER BY j.created_at DESC LIMIT ? OFFSET ?""", [*args, size, (page - 1) * size]):
+        r = dict(r)
+        items.append({"job_id": r["job_id"], "doc_id": r["doc_id"], "name": r["original_name"] if names else None,
+                      "status": r["status"], "stage": r["stage"], "attempts": r["attempts"], "max_attempts": r["max_attempts"],
+                      "created_at": r["created_at"], "finished_at": r["finished_at"], "error_category": r["error_category"],
+                      "error_message": r["error_message"], "retry_count": r["retry_count"],
+                      "seconds": _seconds(r["created_at"], r["finished_at"]) if r["finished_at"] else None})
+    return {"items": items, "total": total, "page": page, "size": size}
+
+
+@app.get("/api/jobs/summary")
+def jobs_summary(c: Ctx = Depends(ctx)):
+    """Counts and timings for the processing dashboard. Latency = accepted upload to job finished, queue time included."""
+    c.require("view_jobs", "jobs")
+    counts = {s: 0 for s in JOB_STATUSES}
+    counts.update({r[0]: r[1] for r in con.execute("SELECT status, COUNT(*) FROM processing_jobs WHERE org_id=? GROUP BY status", (c.org_id,))})
+    done = [_seconds(r[0], r[1]) for r in con.execute(
+        "SELECT created_at, finished_at FROM processing_jobs WHERE org_id=? AND status='succeeded'", (c.org_id,))]
+    finished = counts["succeeded"] + counts["failed"] + counts["dead"]
+    q = sorted(done)
+    pct = lambda p: round(q[min(len(q) - 1, int(round(p * (len(q) - 1))))], 1) if q else None  # noqa: E731
+    retried = con.execute("SELECT COUNT(*) FROM processing_jobs WHERE org_id=? AND (attempts>1 OR retry_count>0)", (c.org_id,)).fetchone()[0]
+    return {"counts": counts, "finished": finished,
+            "failure_rate": round((counts["failed"] + counts["dead"]) / finished, 3) if finished else None,
+            "latency_p50": pct(0.5), "latency_p95": pct(0.95), "latency_mean": round(statistics.mean(q), 1) if q else None,
+            "jobs_retried": retried, "pipeline_version": pipeline.PIPELINE_VERSION,
+            "definitions": {"latency": "seconds from accepted upload to job finished, including time waiting in the queue",
+                            "failure_rate": "jobs failed or dead (after all retries) / jobs finished"},
+            "faults_allowed": FAULTS_ALLOWED and can(c.role, "simulate_faults"), "queue": _queue_stats(),
+            "can_retry": can(c.role, "retry_jobs"),
+            "armed_faults": {r[0]: r[1] for r in con.execute("SELECT kind, remaining FROM fault_injections WHERE remaining>0")}
+            if FAULTS_ALLOWED else {}}
+
+
+def _queue_stats():
+    try:
+        return QUEUE.stats()
+    except Exception as e:                                  # noqa: BLE001
+        return {"backend": QUEUE.kind, "error": type(e).__name__}
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry(job_id: str, c: Ctx = Depends(ctx)):
+    c.require("retry_jobs", f"job:{job_id}")
+    if not pipeline.retry_job(con, QUEUE, job_id, c.org_id, c.user_id):
+        audit(con, c.user_id, c.org_id, "job_retry", f"job:{job_id}", "denied", {"reason": "not found or not failed"})
+        raise HTTPException(409, "only failed jobs in your organization can be retried")
+    doc_id = con.execute("SELECT doc_id FROM processing_jobs WHERE job_id=?", (job_id,)).fetchone()[0]
+    audit(con, c.user_id, c.org_id, "job_retry", f"doc:{doc_id}", "allowed", {"job_id": job_id})
+    return {"ok": True}
+
+
+class Fault(BaseModel):
+    kind: str = Field(pattern="^(storage_outage|tamper)$")
+    count: int = Field(1, ge=0, le=10)
+
+
+@app.post("/api/dev/faults")
+def simulate_fault(body: Fault, c: Ctx = Depends(ctx)):
+    """Demo only: make the next N jobs meet a storage outage (retried, then dead) or a changed file (failed at once)."""
+    if not FAULTS_ALLOWED:
+        raise HTTPException(404)
+    c.require("simulate_faults", "faults")
+    with con:
+        con.execute("INSERT OR REPLACE INTO fault_injections VALUES (?,?)", (body.kind, body.count))
+    audit(con, c.user_id, c.org_id, "simulate_fault", f"fault:{body.kind}", "allowed", {"count": body.count})
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ web app

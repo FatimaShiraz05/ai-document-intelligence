@@ -3,8 +3,8 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: phases 1 and 2 of 8 are done** (scope and test data; upload center and document register). Runs locally;
-nothing is deployed yet. No text extraction yet.
+**Status: phases 1 to 3 of 8 are done** (scope and test data; upload center and register; background processing).
+Runs locally; nothing is deployed yet. OCR, field extraction and review come next.
 
 ## Run it locally
 
@@ -38,6 +38,30 @@ The upload works the same way for local disk and for Amazon S3:
 | Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
 | Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
 
+## Phase 3: background processing
+
+A stored document gets one job (unique per document and pipeline version), and the job id goes on a queue: Amazon SQS
+in AWS, a SQLite queue with the same rules locally. The worker ([docintel/pipeline.py](docintel/pipeline.py)) is the
+same code locally (a thread) and in AWS Lambda ([lambda_worker.py](lambda_worker.py), partial batch failures).
+
+| Situation | What happens |
+|---|---|
+| Normal | fetch → check fingerprint → read the PDF text layer per page → save results and finish in one transaction |
+| Temporary problem (storage down) | tried again after a back-off; after 3 attempts the job is **dead** and the message moves to the dead-letter queue |
+| Permanent problem (file changed, unreadable) | **failed** at once, no retries |
+| Same message twice | the second is recognised and skipped; results are never duplicated |
+| Worker crashes mid-job | its lease runs out, another worker takes over; the old worker can no longer write |
+| Admin presses Retry | same job id, so results are still written once; the old dead letter is dropped |
+
+Errors are stored as a category plus a fixed message, never exception text or document contents. Queue messages
+hold only ids. The request log never records query strings (they can hold signed links).
+The Processing status page shows counts, time to finish (median and 95th percentile, queue time included),
+failure rate, queue and dead-letter depth, and each job's stages. In the local demo a platform admin can simulate a
+storage hiccup, a full outage or a changed file. [aws/processing.yaml](aws/processing.yaml): encrypted queue and
+dead-letter queue (3 receives), SQS-triggered worker, alarms for dead letters, backlog age and worker errors.
+
+Scanned files have no text layer yet; they are marked "needs OCR" for phase 4.
+
 ## Phase 1 deliverables
 
 | Deliverable | File |
@@ -70,18 +94,21 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-132 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+152 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
 size or type; reused, expired, forged and wrong-purpose links; role and organisation boundaries; search, filters and
 pages; parallel uploads; the append-only audit log; and the S3 adapter against a local fake S3 (no AWS account used).
+20 cover phase 3: all 20 invoices processed in the background, retries and back-off, dead letters and manual retry,
+permanent failures, duplicate messages, crashed workers, three workers in parallel, the Lambda entry point, SQS
+against a local fake, permissions, and no document contents in queue messages, jobs or the audit log.
 
 ## Plan
 
 1. Scope and test data (done)
 2. Upload center and document register, private storage (done)
-3. Background processing with a queue, retries and a dead-letter queue
+3. Background processing with a queue, retries and a dead-letter queue (done)
 4. OCR with page-level evidence
 5. Field extraction, PII detection and masking, rule checks
 6. Human review and approval with history

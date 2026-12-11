@@ -23,6 +23,9 @@ PERMISSIONS = {
     "view_register": {"uploader", "reviewer", "compliance_manager", "org_admin", "viewer"},
     "view_audit": {"platform_admin", "org_admin", "compliance_manager"},
     "view_integrations": {"platform_admin", "org_admin"},
+    "view_jobs": {"platform_admin", "org_admin", "compliance_manager"},
+    "retry_jobs": {"platform_admin", "org_admin"},
+    "simulate_faults": {"platform_admin"},                              # demo environment only
 }
 SEE_ALL_DOCUMENTS = {"reviewer", "compliance_manager", "org_admin"}     # in their own organisation only
 OPEN_ANY_FILE = {"compliance_manager", "org_admin"}                      # reviewers: assigned documents (phase 6)
@@ -39,7 +42,7 @@ def now():
 
 
 def iso(dt=None):
-    return (dt or now()).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return (dt or now()).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def new_secret():

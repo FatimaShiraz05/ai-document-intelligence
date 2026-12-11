@@ -82,3 +82,6 @@ button.google{background:var(--card);color:var(--ink);border:1px solid var(--lin
 .bar i{display:block;height:100%;background:var(--bar);transition:width .2s}
 dl.facts{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:0}
 dl.facts dt{color:var(--muted)} dl.facts dd{margin:0;word-break:break-word}
+button.tile{text-align:left;color:var(--ink);cursor:pointer;font:inherit}
+button.tile.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.timeline td{padding:5px 6px}

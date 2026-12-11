@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
-import { Chip, Empty, ErrorBox, Loading, Pager, bytes, label, useLoad, when } from "@/components/ui";
+import { Chip, Empty, ErrorBox, Loading, Pager, bytes, label, useLoad, usePoll, when } from "@/components/ui";
 import { api, qs } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-const STATUSES = ["stored", "rejected", "awaiting_upload", "cancelled", "completed"];
+const STATUSES = ["queued", "processing", "processed", "failed", "rejected", "awaiting_upload", "cancelled", "completed"];
 
 function Register() {
   const s = useSession();
@@ -19,10 +19,11 @@ function Register() {
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   useEffect(() => { const t = setTimeout(() => { setQ(typed); setPage(1); }, 300); return () => clearTimeout(t); }, [typed]);
-  const { data, error } = useLoad<any>(
+  const { data, error, reload } = useLoad<any>(
     () => api("/api/documents?" + qs({ q, status, mine: mine ? "true" : undefined, date_from: from, date_to: to, page, size: 20 })),
     [q, status, mine, from, to, page, s.org]);
   const counts = data?.counts || {};
+  usePoll((counts.queued || 0) + (counts.processing || 0) > 0, reload);
 
   return (
     <>

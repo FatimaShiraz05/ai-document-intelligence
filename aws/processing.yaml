@@ -1,0 +1,168 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  AI Document Intelligence - processing queue (phase 3). Encrypted SQS job queue with a dead-letter queue after
+  3 receives, an SQS-triggered worker Lambda with partial batch failures, and alarms for dead letters and backlog.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [staging, production]
+    Default: staging
+  WorkerCodeBucket:
+    Type: String
+  WorkerCodeKey:
+    Type: String
+  WorkerRoleArn:
+    Type: String
+    Description: Role the worker runs as (needs the documents bucket policy from storage.yaml and this queue)
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Optional. Address that receives alarm emails (the subscription must be confirmed from that inbox).
+
+Conditions:
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600           # 14 days to inspect and retry
+      SqsManagedSseEnabled: true
+
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 360                    # 6 x the worker timeout, as AWS recommends
+      MessageRetentionPeriod: 345600            # 4 days
+      ReceiveMessageWaitTimeSeconds: 10
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3                      # = MAX_ATTEMPTS in docintel/pipeline.py
+
+  QueueTlsOnly:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref JobQueue, !Ref DeadLetterQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "sqs:*"
+            Resource: [!GetAtt JobQueue.Arn, !GetAtt DeadLetterQueue.Arn]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  Worker:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: lambda_worker.handler
+      Role: !Ref WorkerRoleArn
+      Timeout: 60
+      MemorySize: 1024
+      ReservedConcurrentExecutions: 2           # caps cost and protects the database
+      Code:
+        S3Bucket: !Ref WorkerCodeBucket
+        S3Key: !Ref WorkerCodeKey
+      Environment:
+        Variables:
+          DOCINTEL_ENV: !Ref Env
+          DOCINTEL_QUEUE: sqs
+          DOCINTEL_QUEUE_URL: !Ref JobQueue
+          DOCINTEL_DLQ_URL: !Ref DeadLetterQueue
+      LoggingConfig:
+        LogFormat: JSON
+
+  WorkerTrigger:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt JobQueue.Arn
+      FunctionName: !Ref Worker
+      BatchSize: 5
+      FunctionResponseTypes: [ReportBatchItemFailures]
+
+  WorkerQueuePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Queue access for the API (send) and the worker (receive, delete, change visibility). Attach to the roles.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility",
+                     "sqs:GetQueueAttributes"]
+            Resource: !GetAtt JobQueue.Arn
+          - Effect: Allow
+            Action: ["sqs:GetQueueAttributes"]
+            Resource: !GetAtt DeadLetterQueue.Arn
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      KmsMasterKeyId: alias/aws/sns
+
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  DeadLettersAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A processing job failed after all retries (message in the dead-letter queue).
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  BacklogAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Oldest waiting job is older than 15 minutes (worker down or too slow).
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions: [{Name: QueueName, Value: !GetAtt JobQueue.QueueName}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 900
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The worker function itself is erroring.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Worker}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  JobQueueUrl:
+    Value: !Ref JobQueue
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
+  QueuePolicyArn:
+    Value: !Ref WorkerQueuePolicy
