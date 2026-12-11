@@ -173,13 +173,16 @@ class Found:
     extra: dict = field(default_factory=dict)
 
 
+SEP = r"[\s.:;,#]*"                                   # OCR often reads ":" as ";" or "." and adds spaces
+INV = r"inv[o0]?[il1|]?ce"
 LABELS = {
-    "invoice_number": r"(?:invoice\s*(?:no|number)|invoice\s*#|inv\s*no)\s*[.:#]*\s*",
-    "invoice_date": r"(?<!due )(?<!payment due)(?:invoice\s*date|(?<![a-z] )date)\s*[.:]*\s*",
-    "due_date": r"(?:due\s*date|payment\s*due|due)\s*[.:]*\s*",
-    "currency": r"(?:currency|ccy)\s*[.:]*\s*",
+    "invoice_number": rf"(?:{INV}\s*(?:n[o0]|number)|{INV}\s*#|inv\s*n[o0]){SEP}",
+    "invoice_date": rf"(?<!due )(?<!payment due)(?:{INV}\s*da[t1l]e|(?<![a-z] )da[t1l]e){SEP}",
+    "due_date": rf"(?:due\s*da[t1l]e|payment\s*due|due){SEP}",
+    "currency": rf"(?:currency|ccy){SEP}",
 }
-TAX_LINE = re.compile(r"^(?P<label>SST|GST|VAT|Sales tax|Service tax|Tax)\s*(?P<rate>\d+(?:\.\d+)?)\s*%", re.I)
+TAX_LINE = re.compile(r"^(?P<label>S[S5]T|G[S5]T|VAT|Sales tax|Service tax|Tax)\s*(?P<rate>\d+(?:\.\d+)?)\s*%", re.I)
+SUBTOTAL = r"^\s*sub\s*-?\s*tota[l1I|]\b"
 ORG_SUFFIX = re.compile(r"\b(Sdn\.?\s*Bhd|Bhd|Pte\.?\s*Ltd|Ltd|Enterprise|Inc\.?|LLC|PLT|Catering|Trading)\b", re.I)
 
 
@@ -206,7 +209,7 @@ class RuleExtractor:
             for name, lab in LABELS.items():
                 if name in got:
                     continue
-                pat = {"invoice_number": r"(?P<v>\S+)", "invoice_date": DATE, "due_date": DATE,
+                pat = {"invoice_number": r"(?P<v>[A-Za-z0-9$][^\s]*)", "invoice_date": DATE, "due_date": DATE,
                        "currency": r"(?P<v>[A-Z]{3})\b"}[name]
                 m = re.search(lab + pat, t, re.I)
                 if not m:
@@ -219,7 +222,7 @@ class RuleExtractor:
                     f.confidence = round(f.confidence * 0.5, 3)
                     f.extra["suspicious_characters"] = True
                 got[name] = f
-            m = re.match(r"^\s*sub\s*-?\s*total\b.*?" + AMOUNT, t, re.I)
+            m = re.match(SUBTOTAL + r".*?" + AMOUNT, t, re.I)
             if m:
                 got["subtotal"] = Found(*_amt(line, m), "label: Subtotal")
             m = TAX_LINE.match(t)
@@ -281,7 +284,7 @@ def line_items(lines):
         if re.match(r"^description\b.*\bamount\b", t, re.I):
             inside = header = True
             continue
-        if re.match(r"^\s*sub\s*-?\s*total\b", t, re.I):
+        if re.match(SUBTOTAL, t, re.I):
             inside = False
             continue
         if not inside or re.match(r"^page \d+ of \d+", t, re.I):
