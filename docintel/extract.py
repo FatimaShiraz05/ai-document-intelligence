@@ -429,6 +429,8 @@ def build_record(found, lines, pages, today=None):
     items, unread = line_items(lines)
     if not items and unread:
         add("line items readable", False, f"{unread} row(s) under the table header could not be read", "line_items_unreadable")
+    if items and unread:
+        flags.add("line_items_unreadable")
     if items and st is not None:
         s = sum(Decimal(i["amount"]) for i in items)
         add("subtotal = sum of line amounts", abs(s - st) <= TOL and not unread,

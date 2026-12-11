@@ -105,7 +105,7 @@ def test_every_invoice_becomes_a_checked_record_with_evidence(processed):
             assert rec["needs_review"], doc_id
         elif rec["needs_review"]:
             extra_review.append(doc_id)
-        assert len(rec["line_items"]) == truth["line_count"] or "line_items_unreadable" in mine, doc_id
+        assert len(rec["line_items"]) == truth["line_count"] or "line_items_unreadable" in mine, (doc_id, scan_misses)
     assert right / total >= 0.97, (f"{right}/{total}", scan_misses)      # 159/160 with Tesseract 5.4
     assert len(extra_review) <= 2, extra_review
 
