@@ -120,7 +120,7 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-163 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+164 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
@@ -129,9 +129,9 @@ pages; parallel uploads; the append-only audit log; and the S3 adapter against a
 20 cover phase 3: all 20 invoices processed in the background, retries and back-off, dead letters and manual retry,
 permanent failures, duplicate messages, crashed workers, three workers in parallel, the Lambda entry point, SQS
 against a local fake, permissions, and no document contents in queue messages, jobs or the audit log.
-11 cover phase 4: every scan read with the right quality flags and at least 90% of printed fields found, the
+12 cover phase 4: every scan read with the right quality flags and at least 90% of printed fields found, the
 evidence box for the total on the TOTAL line, PDF word boxes, page pictures and their links, unreadable pages and
-typed text, no OCR engine, page access by role, and Textract sync, async polling and resume after a retry (fake client).
+typed text, no OCR engine, page access by role, PDF rendering from many threads at once, and Textract sync, async polling and resume after a retry (fake client).
 
 ## Plan
 

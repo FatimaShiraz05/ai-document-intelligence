@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -28,6 +29,9 @@ LOW_CONTRAST_STDDEV = 12         # grey-level spread below this = faded scan
 LOW_CONFIDENCE = 70              # mean word confidence (0-100) below this = flag for review
 UNREADABLE_CONFIDENCE = 45       # below this, or fewer than MIN_WORDS words = unreadable, needs a person
 MIN_WORDS = 5
+# PDFium is not thread-safe: two workers rendering at once can crash the whole process. Every PDFium call
+# in this app goes through this lock (OCR itself runs outside it, in Tesseract or Textract).
+PDFIUM_LOCK = threading.RLock()
 
 
 @dataclass
@@ -54,17 +58,23 @@ class OcrError(Exception):
 def page_images(mime, data, dpi=RENDER_DPI):
     """Every page as a greyscale picture, in order."""
     if mime == "application/pdf":
-        pdf = pdfium.PdfDocument(data)
-        try:
-            return [pdf[i].render(scale=dpi / 72).to_pil().convert("L") for i in range(len(pdf))]
-        finally:
-            pdf.close()
+        with PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(data)
+            try:
+                return [pdf[i].render(scale=dpi / 72).to_pil().convert("L") for i in range(len(pdf))]
+            finally:
+                pdf.close()
     im = Image.open(io.BytesIO(data))
     return [ImageOps.exif_transpose(f.copy()).convert("L") for f in ImageSequence.Iterator(im)]
 
 
 def pdf_text_pages(data):
     """Per page: (text, words with boxes) from a PDF's own text layer. Empty text = no text layer on that page."""
+    with PDFIUM_LOCK:
+        return _pdf_text_pages(data)
+
+
+def _pdf_text_pages(data):
     out = []
     pdf = pdfium.PdfDocument(data)
     try:

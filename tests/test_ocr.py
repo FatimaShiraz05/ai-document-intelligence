@@ -249,3 +249,18 @@ def test_processing_template_allows_textract():
     assert t["Worker"]["Properties"]["Environment"]["Variables"]["DOCINTEL_OCR"] == "textract"
     actions = [a for st in t["WorkerQueuePolicy"]["Properties"]["PolicyDocument"]["Statement"] for a in st["Action"]]
     assert {"textract:DetectDocumentText", "textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"} <= set(actions)
+
+
+def test_pdf_rendering_is_safe_from_many_threads():
+    """PDFium is not thread-safe; without the lock this crashed the test process on Linux (three parallel workers)."""
+    from concurrent.futures import ThreadPoolExecutor
+    scan = (SAMPLES / "invoices" / "INV12_lumen.pdf").read_bytes()
+
+    def work(i):
+        if i % 2:
+            return len(ocr.page_images("application/pdf", scan, dpi=72))
+        return len(ocr.pdf_text_pages(INV01)[0][1])
+
+    with ThreadPoolExecutor(6) as ex:
+        out = list(ex.map(work, range(36)))
+    assert set(out[1::2]) == {1} and len(set(out[0::2])) == 1 and out[0] > 50
