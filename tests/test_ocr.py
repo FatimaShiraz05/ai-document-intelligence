@@ -264,3 +264,33 @@ def test_pdf_rendering_is_safe_from_many_threads():
     with ThreadPoolExecutor(6) as ex:
         out = list(ex.map(work, range(36)))
     assert set(out[1::2]) == {1} and len(set(out[0::2])) == 1 and out[0] > 50
+
+
+class UnsubscribedTextract(FakeTextract):
+    """What a new AWS account answers before Textract is enabled for it."""
+    def _no(self, *a, **kw):
+        from botocore.exceptions import ClientError
+        self.sync += 1
+        raise ClientError({"Error": {"Code": "SubscriptionRequiredException",
+                                     "Message": "The AWS Access Key Id needs a subscription for the service"}}, "Op")
+    detect_document_text = start_document_text_detection = _no
+
+
+def test_textract_not_enabled_sends_the_page_to_a_person_without_retries(appmod, login, caplog):
+    """Staging found this: the error used to count as 'timeout' and was retried until the job died."""
+    fake = UnsubscribedTextract()
+    appmod.WORKER.ocr = ocr.TextractOCR(client=fake, sleep=lambda s: None)
+    nurul = login("u-nurul")
+    with caplog.at_level("WARNING"):
+        doc_id = process(appmod, nurul, "INV09.jpg", (SAMPLES / "invoices" / "INV09_kedai.jpg").read_bytes())
+    job = dict(appmod.con.execute("SELECT * FROM processing_jobs WHERE doc_id=?", (doc_id,)).fetchone())
+    assert job["status"] == "succeeded" and job["attempts"] == 1 and fake.sync == 1
+    p = nurul.get(f"/api/documents/{doc_id}/pages/1").json()
+    assert p["method"] == "ocr_unavailable" and p["needs_person"]
+    assert "SubscriptionRequiredException" in caplog.text
+    # two-page PDF through the async path: one refused call, both pages to a person, no retries
+    appmod.STORE.bucket = "docintel-demo-bucket"
+    fake.sync = 0
+    code, d = nurul.upload("two page scan.pdf", two_page_scan())
+    assert code == 200 and appmod.WORKER.run_once() == "done" and fake.sync == 1
+    assert [nurul.get(f"/api/documents/{d['doc_id']}/pages/{n}").json()["method"] for n in (1, 2)] == ["ocr_unavailable"] * 2

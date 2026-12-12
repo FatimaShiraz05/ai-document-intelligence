@@ -12,6 +12,7 @@ Engines: Tesseract (local, free; used for development, tests and the demo) and A
 runs synchronously on one page picture at a time, or asynchronously for a PDF already in S3 (start, then poll).
 """
 import io
+import logging
 import os
 import re
 import shutil
@@ -312,8 +313,16 @@ class TextractOCR:
         return [self._result(n, img, blocks, [], page=n) for n, img in enumerate(images, 1)]
 
 
+UNAVAILABLE_CODES = ("SubscriptionRequiredException", "AccessDeniedException", "UnrecognizedClientException",
+                     "OptInRequired", "AuthFailure")
+
+
 def _aws_category(e):
+    """Maps an AWS error to a category. The code is logged (no document content), so the real cause stays visible."""
     code = getattr(e, "response", {}).get("Error", {}).get("Code", "")
+    logging.getLogger("docintel.ocr").warning("textract error: %s", code or type(e).__name__)
+    if code in UNAVAILABLE_CODES:
+        return "ocr_unavailable"                     # service not enabled for this account: retrying will not help
     if code in ("InvalidParameterException", "UnsupportedDocumentException", "BadDocumentException",
                 "DocumentTooLargeException", "InvalidS3ObjectException"):
         return "unreadable_document"

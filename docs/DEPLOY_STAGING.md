@@ -28,3 +28,11 @@ Update: build, upload with a new key (e.g. `docintel/lambda-<commit>.zip`), then
 `--parameter-overrides` only for what changes). Roll back the same way with the previous key.
 
 Remove: empty the documents bucket (all versions), then delete the stack.
+
+## Problems met on the first deploy (12 Dec 2026)
+
+| What you see | Cause | Fix |
+|---|---|---|
+| Stack rolls back: "ReservedConcurrentExecutions ... below its minimum value of [10]" | New accounts have a concurrency limit of 10 and cannot reserve any | Fixed in the template: no reserved concurrency; a lock object in the bucket keeps one writer of the database |
+| Uploads end with "The connection dropped" | A new bucket's global address redirects for up to a day; browsers block the redirect | Fixed: signed links use the regional address |
+| Scans stay queued, then fail; log says `textract error: SubscriptionRequiredException` | Textract is not enabled for the account (new accounts on the free plan) | Code now sends the page to a person at once (manual fallback). To use Textract, the account owner upgrades the account plan in the AWS console (Billing); no redeploy needed |

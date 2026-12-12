@@ -202,18 +202,31 @@ class Worker:
             raise JobError("unreadable_document")
         need = [i for i, x in enumerate(layer) if x is None]
         results = {}
+        engine = self.ocr
+        manual = lambda n, img: ocrmod.PageResult(n, "ocr_unavailable", flags=["ocr_unavailable"], image=img)  # noqa: E731
         try:
-            if need and isinstance(self.ocr, ocrmod.TextractOCR) and doc["mime"] == "application/pdf" \
+            if need and isinstance(engine, ocrmod.TextractOCR) and doc["mime"] == "application/pdf" \
                     and len(images) > 1 and getattr(self.store, "bucket", None):
-                results = self._textract_async(job, doc, images, need)
+                try:
+                    results = self._textract_async(job, doc, images, need)
+                except ocrmod.OcrError as e:
+                    if e.category != "ocr_unavailable":
+                        raise
+                    engine = None
             for i, img in enumerate(images):
                 n = i + 1
                 if layer[i] is not None:
                     text, words = layer[i]
                     results[n] = ocrmod.PageResult(n, "pdf_text_layer", text, words, 100.0, [], 0, "pdf", img)
                 elif n not in results:
-                    results[n] = self.ocr.page(n, img) if self.ocr else \
-                        ocrmod.PageResult(n, "ocr_unavailable", flags=["ocr_unavailable"], image=img)
+                    try:
+                        results[n] = engine.page(n, img) if engine else manual(n, img)
+                    except ocrmod.OcrError as e:
+                        if e.category != "ocr_unavailable":
+                            raise
+                        log.warning("OCR service unavailable: page %s goes to a person", n)
+                        engine = None                # the same answer for the other pages: do not ask again
+                        results[n] = manual(n, img)
         except ocrmod.OcrError as e:
             raise JobError(e.category)
         pages = [results[n] for n in sorted(results)]
