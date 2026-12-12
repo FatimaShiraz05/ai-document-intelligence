@@ -179,3 +179,28 @@ def test_two_copies_share_one_database_through_the_lock(staging, monkeypatch):
     t = a.acquire(1)                                             # expired lock is removed
     assert t and json.loads(s3.get_object(Bucket="docs-staging", Key="system/docintel.lock")["Body"].read())["token"] == t
     a.release(t)
+
+
+def test_the_package_holds_every_file_the_app_reads(tmp_path):
+    """Copies only what aws/build_staging.py packages and imports the app from there (staging failed once because
+    config/fields.json was not packaged)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_staging", ROOT / "aws" / "build_staging.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    pkg = tmp_path / "pkg"
+    for item in build.CODE:
+        src, dst = ROOT / item, pkg / item
+        if not src.exists() and item == "frontend/out":
+            continue                                             # built separately; checked by build_staging itself
+        if src.is_dir():
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*build.SKIP))
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    assert not list(pkg.rglob("*.p8")) and not (pkg / "config" / "snowflake.json").exists()   # no secrets
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DOCINTEL_")}
+    env.update(DOCINTEL_DB=str(tmp_path / "d.db"), DOCINTEL_OBJECTS=str(tmp_path / "o"), DOCINTEL_ENV="demo")
+    r = subprocess.run([sys.executable, "-c", "import app, sys; sys.exit(0 if app.app else 1)"], cwd=pkg, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-800:]

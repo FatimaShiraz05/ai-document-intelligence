@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build" / "lambda"
 DIST = ROOT / "dist"
-CODE = ["app.py", "lambda_app.py", "docintel", "frontend/out"]
+CODE = ["app.py", "lambda_app.py", "docintel", "config/fields.json", "snowflake", "frontend/out"]
 SKIP = ("__pycache__", "*.pyc", ".pytest_cache")
 
 
