@@ -204,3 +204,17 @@ def test_the_package_holds_every_file_the_app_reads(tmp_path):
     r = subprocess.run([sys.executable, "-c", "import app, sys; sys.exit(0 if app.app else 1)"], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-800:]
+
+
+def test_upload_links_use_the_regional_s3_address(monkeypatch):
+    """A new bucket's global address (bucket.s3.amazonaws.com) redirects for up to a day and browsers block that
+    redirect, so staging uploads failed with 'connection dropped'. Links must name the region."""
+    from docintel import storage
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_REGION", REGION)
+    st = storage.S3Storage("docs-staging")
+    post = st.s3.generate_presigned_post("docs-staging", "org/org-a/x", ExpiresIn=60)
+    get = st.s3.generate_presigned_url("get_object", Params={"Bucket": "docs-staging", "Key": "org/org-a/x"}, ExpiresIn=60)
+    for url in (post["url"], get):
+        assert url.startswith(f"https://docs-staging.s3.{REGION}.amazonaws.com/"), url

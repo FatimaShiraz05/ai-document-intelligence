@@ -68,7 +68,12 @@ class S3Storage:
         import boto3
         from botocore.config import Config
         self.bucket, self.kms = bucket, kms_key_id
-        self.s3 = client or boto3.client("s3", region_name=region, config=Config(signature_version="s3v4"))
+        region = region or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+        # Regional address (bucket.s3.<region>.amazonaws.com): a new bucket's global address redirects for up to a day,
+        # and browsers refuse that redirect for uploads (no CORS headers on it).
+        self.s3 = client or boto3.client(
+            "s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com" if region else None,
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
 
     def _sse(self):
         return {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": self.kms} if self.kms else {"ServerSideEncryption": "AES256"}
