@@ -7,11 +7,11 @@ mask personal data, and send uncertain results to human review. AI reads and wri
 Firebase sign-in) from [aws/staging.yaml](aws/staging.yaml) ([how](docs/DEPLOY_STAGING.md)); sign-in is for invited
 emails only. Synthetic invoices only.
 
-**Demo video (4 min 41 s, captions, no sound):** [download and watch (MP4, 9 MB)](https://github.com/FatimaShiraz05/ai-document-intelligence/raw/main/docs/demo.mp4). Recorded from a real local run
+**Demo video (4 min 41 s, captions, no sound):** plays below, or [download the MP4 (9 MB)](https://github.com/FatimaShiraz05/ai-document-intelligence/raw/main/docs/demo.mp4). Recorded from a real local run
 by [tools/record_demo.py](tools/record_demo.py): upload, background processing and a retried failure, evidence for
 each value, personal data masking, a corrected total with two-person approval, search, analytics, audit and deletion.
 
-[![Demo video: a reviewer corrects a wrong invoice total](docs/screenshots/demo-thumb.jpg)](https://github.com/FatimaShiraz05/ai-document-intelligence/raw/main/docs/demo.mp4)
+https://github.com/user-attachments/assets/8c428080-44e6-4550-b084-3d7389f6e370
 
 | Upload center | Review queue |
 |---|---|
