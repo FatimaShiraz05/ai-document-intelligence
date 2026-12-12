@@ -14,5 +14,7 @@ Run `python run_local.py` and open http://127.0.0.1:8820 (fictional users, no pa
 | 5:10–5:50 | **Vikram** (viewer) → Search; Mei Ling → Analytics | Search `Kedai` → open page 1. Analytics: tiles, reasons, warehouse check | Only approved invoices are searchable, with page links; managers see aggregate quality, and the warehouse numbers match the app's. |
 | 5:50–6:30 | Mei Ling → Security & audit; README | Show alerts and the audit log; delete INV19 (reason) and search again | Files are private and scoped to the organisation, jobs are asynchronous, failures are visible, and a deleted document leaves nothing searchable. Security report and runbooks are in `docs/`. |
 
+A recorded version (about 4½ minutes, captions, no voice) is made from a real run by `tools/record_demo.py`.
+
 Tip: to show staging instead, use the deployed URL and invited accounts (see DEPLOY_STAGING.md); the steps are the
 same except sign-in and fault simulation (demo only).
