@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 import uuid
@@ -34,6 +35,8 @@ PERMISSIONS = {
     "second_approve": {"reviewer", "compliance_manager"},               # never the person who approved first
     "search_approved": {"org_admin", "reviewer", "compliance_manager", "viewer"},
     "view_analytics": {"org_admin", "compliance_manager", "analyst"},  # analysts: counts, rates, timings only
+    "delete_documents": {"compliance_manager", "org_admin"},           # removes the file and everything derived from it
+    "manage_members": {"org_admin"},                                    # list members, deactivate or reactivate (incidents)
 }
 SEE_ALL_DOCUMENTS = {"reviewer", "compliance_manager", "org_admin"}     # in their own organisation only
 OPEN_ANY_FILE = {"compliance_manager", "org_admin"}                      # reviewers: assigned documents (phase 6)
@@ -134,3 +137,6 @@ def audit(con, actor, org_id, action, resource, outcome, detail=None):
     with con:
         con.execute("INSERT INTO audit_events (ts, actor, org_id, action, resource, outcome, detail) VALUES (?,?,?,?,?,?,?)",
                     (iso(), actor, org_id, action, resource, outcome, json.dumps(detail) if detail else None))
+    if outcome == "denied":                       # one line per refusal; CloudWatch counts them (aws/staging.yaml)
+        logging.getLogger("docintel.audit").warning("access denied: action=%s actor=%s org=%s resource=%s",
+                                                    action, actor, org_id, resource)

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import InvoiceRecord from "@/components/InvoiceRecord";
+import DeletePanel from "@/components/DeletePanel";
 import ReviewPanel from "@/components/ReviewPanel";
 import Shell from "@/components/Shell";
 import { Chip, ErrorBox, Loading, bytes, label, useLoad, usePoll, when } from "@/components/ui";
@@ -57,6 +58,7 @@ function Doc({ id }: { id: string }) {
       </div>
       <InvoiceRecord d={d} />
       <ReviewPanel d={d} onChange={reload} screenLink />
+      <DeletePanel d={d} onChange={reload} />
       {d.job && (
         <div className="card" style={{ marginTop: 14 }}>
           <h2>Processing</h2>

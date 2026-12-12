@@ -130,3 +130,6 @@ table.history s { opacity: .7; }
 .bars{width:100%} .bars td{padding:3px 6px;border:0} .barcell{width:55%}
 .bar{display:block;height:10px;border-radius:0 4px 4px 0;background:var(--accent);min-width:2px}
 .error{color:#b3261e}
+/* phase 8: deletion and alerts */
+.card.danger{border-color:#e3b4b0}
+button.dangerbtn{background:#b3261e}

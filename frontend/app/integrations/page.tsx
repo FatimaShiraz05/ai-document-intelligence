@@ -1,5 +1,5 @@
 "use client";
-// Integrations (admins): where files are stored and whether storage is private and encrypted. Other services come later.
+// Integrations (admins): storage, queue, OCR, extraction, warehouse and sign-in: what is connected and its state.
 import { Fragment } from "react";
 import Shell from "@/components/Shell";
 import { ErrorBox, Loading, label, useLoad } from "@/components/ui";
@@ -20,14 +20,12 @@ function Integrations() {
             <h2>Document storage</h2>
             <dl className="facts">{Object.entries(data.storage).map(([k, v]) => <Fragment key={k}><dt>{label(k)}</dt><dd>{String(v)}</dd></Fragment>)}</dl>
           </div>
-          <div className="card">
-            <h2>Coming in later phases</h2>
-            <dl className="facts">
-              <dt>Processing queue</dt><dd>{data.queue.status}</dd>
-              <dt>OCR</dt><dd>{data.ocr.status}</dd>
-              <dt>Analytics warehouse</dt><dd>{data.warehouse.status}</dd>
-            </dl>
-          </div>
+          {([["Processing queue", data.queue], ["OCR", data.ocr], ["Extraction", data.extractor],
+             ["Analytics warehouse", data.warehouse], ["Sign-in", data.auth]] as [string, any][]).map(([t, o]) => (
+            <div className="card" key={t}>
+              <h2>{t}</h2>
+              <dl className="facts">{Object.entries(o || {}).map(([k, v]) => <Fragment key={k}><dt>{label(k)}</dt><dd>{v == null ? "–" : String(v)}</dd></Fragment>)}</dl>
+            </div>))}
         </div>
       )}
     </>

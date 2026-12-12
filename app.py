@@ -33,9 +33,11 @@ from docintel import (
     db,
     extract,
     firebase_auth,
+    monitoring,
     ocr,
     pipeline,
     queues,
+    retention,
     review,
     search,
     security,
@@ -69,6 +71,8 @@ app = FastAPI(title="AI Document Intelligence (demo)", version="0.3")
 con = db.PerThreadConnection(DB_PATH)
 if AUTH_MODE == "dev":
     db.seed_demo(con)
+if os.environ.get("DOCINTEL_INVITES"):                               # staging / pilot: who may sign in, and as what
+    db.seed_invites(con, os.environ["DOCINTEL_INVITES"])
 STORE = make_storage()
 
 
@@ -405,7 +409,7 @@ def cancel_upload(doc_id: str, c: Ctx = Depends(ctx)):
 
 # ------------------------------------------------------------------ register
 STATUSES = ("awaiting_upload", "checking", "stored", "queued", "processing", "processed", "needs_review", "ready", "awaiting_second_approval",
-            "failed", "rejected", "cancelled", "completed", "review_rejected")
+            "failed", "rejected", "cancelled", "completed", "review_rejected", "deleted")
 
 
 @app.get("/api/documents")
@@ -937,6 +941,57 @@ def analytics_csv(c: Ctx = Depends(ctx), date_from: str = DATE_Q, date_to: str =
 
 
 # ------------------------------------------------------------------ admin
+class Deletion(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@app.post("/api/documents/{doc_id}/delete")
+def delete_document(doc_id: str, body: Deletion, c: Ctx = Depends(ctx)):
+    """Deletes the source file and everything derived from it (page text, pictures, record, personal data, search
+    index, review task). A tombstone and the history (without values) remain. See docintel/retention.py."""
+    c.require("delete_documents", f"doc:{doc_id}")
+    c.document(doc_id, "delete_document")                  # 404 for other organisations, audited
+    try:
+        return retention.delete_document(con, STORE, doc_id, c.org_id, c.user_id, body.reason.strip())
+    except retention.RetentionError as e:
+        raise HTTPException(e.status, e.message) from e
+
+
+@app.get("/api/alerts")
+def access_alerts(c: Ctx = Depends(ctx)):
+    """Unusual access and failures in this organisation, from the audit log (rules in docintel/monitoring.py)."""
+    c.require("view_audit", "alerts")
+    return {"items": monitoring.alerts(con, c.org_id),
+            "rules": [{"rule": r[0], "window_minutes": r[3], "threshold": r[4]} for r in monitoring.RULES]}
+
+
+@app.get("/api/members")
+def members(c: Ctx = Depends(ctx)):
+    c.require("manage_members", "members")
+    return {"items": rows("""SELECT u.user_id, u.name, m.role, m.status FROM memberships m JOIN users u USING (user_id)
+                             WHERE m.org_id=? ORDER BY m.status, u.name""", c.org_id)}
+
+
+class MemberStatus(BaseModel):
+    status: str = Field(pattern="^(active|inactive)$")
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@app.post("/api/members/{user_id}/status")
+def set_member_status(user_id: str, body: MemberStatus, c: Ctx = Depends(ctx)):
+    """Deactivate (or reactivate) one person's access to this organisation. Takes effect on their next request."""
+    c.require("manage_members", f"user:{user_id}")
+    if user_id == c.user_id:
+        raise HTTPException(409, "you cannot change your own access")
+    with con:
+        n = con.execute("UPDATE memberships SET status=? WHERE user_id=? AND org_id=?", (body.status, user_id, c.org_id)).rowcount
+    if not n:
+        raise HTTPException(404, "not a member of this organisation")
+    audit(con, c.user_id, c.org_id, "member_" + ("deactivated" if body.status == "inactive" else "reactivated"),
+          f"user:{user_id}", "allowed", {"reason": body.reason})
+    return {"user_id": user_id, "status": body.status}
+
+
 @app.get("/api/audit")
 def audit_log(c: Ctx = Depends(ctx), page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200),
               action: str = Query("", max_length=40), outcome: str = Query("", pattern="^(allowed|denied)?$")):
@@ -968,7 +1023,7 @@ def integrations(c: Ctx = Depends(ctx)):
     return {"storage": s, "queue": _queue_stats(), "ocr": ocr_status(),
             "extractor": {"engine": EXTRACTOR.version if EXTRACTOR else extract.RULES_VERSION,
                           "pii": extract.PII_VERSION, "classifier": extract.CLASSIFIER_VERSION},
-            "warehouse": {"status": "not connected yet (phase 7)"}}
+            "warehouse": WAREHOUSE.info(), "auth": {"mode": AUTH_MODE, "environment": ENV}}
 
 
 def ocr_status():
@@ -999,7 +1054,7 @@ def _seconds(a, b):
     return (f(b) - f(a)).total_seconds()
 
 
-JOB_STATUSES = ("queued", "processing", "retrying", "succeeded", "failed", "dead")
+JOB_STATUSES = ("queued", "processing", "retrying", "succeeded", "failed", "dead", "cancelled")
 
 
 @app.get("/api/jobs")

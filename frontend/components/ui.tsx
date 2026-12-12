@@ -10,7 +10,7 @@ export const when = (ts?: string | null) => (ts ? new Date(ts).toLocaleString("e
 
 const ICON: Record<string, string> = {
   rejected: "✕", denied: "✕", failed: "✕", dead: "✕", error: "✕", awaiting_upload: "●", checking: "⟳", cancelled: "–",
-  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", ready: "✓", needs_review: "!", awaiting_second_approval: "⧗", review_rejected: "✕", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
+  queued: "●", processing: "⟳", retrying: "↻", stored: "✓", processed: "✓", ready: "✓", needs_review: "!", awaiting_second_approval: "⧗", review_rejected: "✕", deleted: "⌫", succeeded: "✓", completed: "✓", allowed: "✓", ok: "✓",
 };
 const TONE: Record<string, string> = { rejected: "bad", denied: "bad", failed: "bad", dead: "bad", error: "bad",
   awaiting_upload: "warn", checking: "warn", retrying: "warn", queued: "neu", processing: "neu", cancelled: "neu",

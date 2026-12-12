@@ -27,8 +27,17 @@ export function headers(): Record<string, string> {
   return h;
 }
 
+const wait = (ms: number) => new Promise(res => setTimeout(res, ms));
+
 export async function api<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
-  const r = await fetch(API_BASE + path, { ...opts, headers: headers() });
+  // Staging runs one copy of the server, so a request can be turned away (429) while a document is being read.
+  // Turned-away requests never ran, so they are retried; reads are also retried on 503.
+  const read = !opts.method || opts.method === "GET";
+  let r = await fetch(API_BASE + path, { ...opts, headers: headers() });
+  for (let i = 1; i <= 3 && (r.status === 429 || (read && r.status === 503)); i++) {
+    await wait(700 * i);
+    r = await fetch(API_BASE + path, { ...opts, headers: headers() });
+  }
   if (r.status === 401 && store.token) {
     onSignedOut?.("Your session ended. Please sign in again.");
     throw new ApiError(401, "signed out");

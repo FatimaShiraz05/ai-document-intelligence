@@ -3,6 +3,7 @@
 Audit events are append-only: SQLite triggers refuse UPDATE and DELETE.
 One connection per thread (FastAPI runs sync routes in a thread pool; a shared sqlite3 connection is not safe there).
 """
+import hashlib
 import sqlite3
 import threading
 from pathlib import Path
@@ -65,7 +66,11 @@ CREATE TABLE IF NOT EXISTS field_corrections (id INTEGER PRIMARY KEY AUTOINCREME
     field TEXT NOT NULL, old_value TEXT, new_value TEXT, printed TEXT, reviewer TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS review_decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id TEXT NOT NULL, org_id TEXT NOT NULL,
     actor TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT, detail TEXT, at TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS corrections_no_update BEFORE UPDATE ON field_corrections
+-- The one allowed change: erasing the VALUES when the document is deleted (docintel/retention.py).
+CREATE TRIGGER IF NOT EXISTS corrections_only_erase BEFORE UPDATE ON field_corrections
+    WHEN NOT (NEW.old_value IS NULL AND NEW.new_value IS NULL AND NEW.printed IS NULL AND NEW.id IS OLD.id
+              AND NEW.doc_id IS OLD.doc_id AND NEW.org_id IS OLD.org_id AND NEW.field IS OLD.field
+              AND NEW.reviewer IS OLD.reviewer AND NEW.reason IS OLD.reason AND NEW.at IS OLD.at)
     BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS corrections_no_delete BEFORE DELETE ON field_corrections
     BEGIN SELECT RAISE(ABORT, 'review history is append-only'); END;
@@ -119,6 +124,7 @@ ADDED_COLUMNS = {
 
 
 def _migrate(con):
+    con.execute("DROP TRIGGER IF EXISTS corrections_no_update")      # replaced by corrections_only_erase (phase 8)
     for table, cols in ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         for name, kind in cols:
@@ -174,3 +180,36 @@ def seed_demo(con):
             con.execute("INSERT OR IGNORE INTO users (user_id, email, name, status) VALUES (?,?,?,?)", (uid, email, name, status))
             for org_id, role in ms:
                 con.execute("INSERT OR IGNORE INTO memberships VALUES (?,?,?, 'active')", (uid, org_id, role))
+
+
+def seed_invites(con, spec):
+    """Staging/pilot sign-in list (Firebase proves the email; access comes only from here). Idempotent.
+
+    spec: "email=org-a:uploader,org-b:viewer; other@x.com=org-a:reviewer". Organisations are the fictional demo ones.
+    Returns the number of memberships written. Unknown organisations or roles are refused (ValueError).
+    """
+    from .security import ROLES
+    orgs, n = dict(DEMO_ORGS), 0
+    entries = [e.strip() for e in (spec or "").split(";") if e.strip()]
+    plan = []
+    for e in entries:
+        email, _, ms = e.partition("=")
+        email = email.strip().lower()
+        if "@" not in email or not ms:
+            raise ValueError("invite needs email=org:role")
+        for m in ms.split(","):
+            org, _, role = m.strip().partition(":")
+            if org not in orgs or role not in ROLES or role == "platform_admin":
+                raise ValueError(f"invite: unknown organisation or role in '{m.strip()}'")
+            plan.append((email, org, role))
+    with con:
+        for email, org, role in plan:
+            con.execute("INSERT OR IGNORE INTO organizations VALUES (?,?, 'active')", (org, orgs[org]))
+            uid = "u-" + hashlib.sha256(email.encode()).hexdigest()[:12]
+            con.execute("INSERT OR IGNORE INTO users (user_id, email, name, status) VALUES (?,?,?, 'active')",
+                        (uid, email, f"{email.split('@')[0]} ({role.replace('_', ' ')})"))
+            uid = con.execute("SELECT user_id FROM users WHERE lower(email)=?", (email,)).fetchone()[0]
+            con.execute("INSERT INTO memberships VALUES (?,?,?, 'active') ON CONFLICT(user_id, org_id) DO UPDATE SET role=excluded.role",
+                        (uid, org, role))
+            n += 1
+    return n

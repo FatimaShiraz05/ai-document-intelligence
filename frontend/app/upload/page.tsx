@@ -109,7 +109,8 @@ export default function UploadPage() {
           </div>
         )}
         <p className="small muted" style={{ marginTop: 14 }}>What happens next: each stored file is processed in the background; follow it in the{" "}
-          <Link href="/documents/">document register</Link>. OCR, fields and review come in later phases.
+          <Link href="/documents/">document register</Link>: text is read (OCR for scans), the invoice fields are taken out and
+          checked, and a person reviews it before it is approved.
 </p>
       </>
     )}</Shell>

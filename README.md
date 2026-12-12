@@ -3,9 +3,60 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: phases 1 to 6 of 8 are done** (scope and test data; upload center and register; background processing;
-OCR with page evidence; field extraction, checks and PII masking; human review and approval). Runs locally; nothing
-is deployed yet. Search, analytics and Snowflake come next.
+**Status: all 8 phases done.** Runs locally with one command; a staging deployment on AWS (Lambda, S3, Textract)
+is ready to deploy from [aws/staging.yaml](aws/staging.yaml) ([how](docs/DEPLOY_STAGING.md)). Synthetic invoices only.
+
+| Upload center | Review queue |
+|---|---|
+| ![Upload center](docs/screenshots/upload.jpg) | ![Review queue](docs/screenshots/review-queue.jpg) |
+| **Viewer with evidence** | **Analytics** |
+| ![Viewer](docs/screenshots/viewer.jpg) | ![Analytics](docs/screenshots/analytics.jpg) |
+
+## At a glance
+
+* **Document type:** supplier invoices (MYR, SGD, USD). Fields: supplier, invoice number, invoice and due dates,
+  currency, subtotal, tax, total, line items ([field dictionary](docs/FIELD_DICTIONARY.md)).
+* **Results on the 20-invoice test pack:** 159/160 field values exactly right (112/112 digital, 47/48 scanned);
+  the one miss is read with low confidence and sent to review ([extraction report](docs/EXTRACTION_QUALITY.md),
+  [OCR report](docs/OCR_QUALITY.md)). Small synthetic set: real supplier layouts will score lower until tuned.
+* **Every value** shows the page and box it came from, how sure the reader was, and the extractor version.
+* **People decide:** nothing is used downstream until a reviewer approves; large or changed totals need a second person.
+* **Security:** private encrypted storage, 60-second links issued after a permission check, organisation-scoped
+  everything, personal data masked by default, append-only audit log ([security report](docs/SECURITY_REPORT.md),
+  generated from a test run; [permissions](docs/PERMISSIONS.md)).
+* **Operations:** [failure and recovery](docs/FAILURE_RECOVERY.md), [retention and incident runbook](docs/RUNBOOK.md),
+  [demo script](docs/DEMO_SCRIPT.md).
+
+## Architecture and document lifecycle
+
+```mermaid
+flowchart LR
+  U[Browser<br/>Next.js pages] -- "1 ask to upload (role, size, type)" --> API[FastAPI app]
+  U -- "2 file bytes, signed 5-min upload" --> S3[(Private bucket<br/>encrypted, versioned)]
+  U -- "3 complete" --> API
+  API -- "check signature, type, size" --> S3
+  API -- job id only --> Q[[Queue<br/>SQS or local]]
+  Q --> W[Worker]
+  W -- "text layer / OCR" --> OCR[Tesseract locally<br/>Amazon Textract in AWS]
+  W -- "fields, checks, personal data" --> DB[(App database)]
+  DB --> R[Review queue<br/>correct · approve · second approval]
+  R -- approved only --> SI[Keyword search<br/>masked index]
+  R -- approved metadata only --> WH[(Snowflake<br/>secure views)]
+  API -. every action .-> A[(Append-only audit log)]
+```
+
+Statuses: `awaiting_upload → checking → stored → queued → processing → needs_review | ready → (awaiting_second_approval)
+→ completed`, or `rejected` (bad file), `failed` (after retries), `review_rejected`, `deleted`.
+
+**Integration boundaries.** S3 holds files and page pictures (the browser only ever gets short signed links). The queue
+carries job ids, never contents. Textract receives page pictures or the PDF in the same bucket. Snowflake receives only
+approved metadata (ids, dates, counts, timings, currency, total), never names, text or personal data. The optional
+Claude reader (off by default) receives masked text and its answers must be found on the page.
+
+**Known failure cases.** Faded or rotated scans can be misread (flagged, sent to review); a new supplier layout may
+miss fields (flagged as missing); an ambiguous day/month date always needs a person; personal-data detection is
+pattern-based (Malaysian IC, bank account, phone, email) and can miss other kinds. Manual fallback: a compliance
+manager can type page text, and reviewers correct any field with a reason.
 
 ## Run it locally
 
@@ -38,6 +89,27 @@ The upload works the same way for local disk and for Amazon S3:
 | Tenant isolation | Every query is filtered by organisation; another organisation's document answers "not found" and is audited. |
 | Roles | Uploaders see their own files; reviewers, compliance and org admins see the organisation's; viewers see completed ones; analysts and the platform admin see no documents. See [PERMISSIONS.md](docs/PERMISSIONS.md). |
 | Audit | Append-only log of uploads, refusals, file openings and denied attempts. No file contents, links or tokens. |
+
+## Phase 8: security, failure tests, staging and runbooks
+
+* **Threat tests** ([tests/test_security.py](tests/test_security.py)): every scenario in the project guide (changed
+  document id or organisation on every endpoint, reused or forged links, renamed executable and malformed PDF, prompt
+  injection, wrong OCR total, reviewer outside scope, personal data in logs, deleted-but-searchable). The
+  [security report](docs/SECURITY_REPORT.md) is generated by `python tools/security_report.py` from a real run.
+* **Deletion** (compliance manager, org admin): removes the file, page pictures and text, record, personal data,
+  search rows and review task in one step; issued links stop working; the history keeps who did what, why and when,
+  with the values erased (the only change the append-only trigger allows). Refused while processing.
+* **Retention**: per-status periods (refused 30 days … approved 7 years), daily sweep in staging,
+  `python tools/retention.py` locally (dry run by default).
+* **Alerts** from the audit log: bursts of refused requests, many personal-data reveals, bulk exports or deletions,
+  failed jobs. Shown on Security & audit; in staging, CloudWatch alarms email on errors, dead jobs and refusals.
+* **Members**: an org admin can deactivate a person; access stops on their next request.
+* **Staging** ([aws/staging.yaml](aws/staging.yaml), [lambda_app.py](lambda_app.py), [deploy steps](docs/DEPLOY_STAGING.md)):
+  one Lambda function (reserved concurrency 1) behind an HTTP API serves the app and runs the worker; Textract for
+  OCR; one private encrypted versioned bucket; the SQLite database is saved to that bucket after every change and
+  restored on a cold start; Firebase sign-in for invited emails only (demo sign-in is refused); session key in
+  Secrets Manager; logs 30 days; alarms and a USD 5 monthly budget alert. Tested against a fake S3, and cfn-lint clean.
+  A pilot with more users would use a managed database and the SQS worker ([aws/processing.yaml](aws/processing.yaml)).
 
 ## Phase 7: search, analytics and the warehouse
 
@@ -206,7 +278,7 @@ python samples/generate_samples.py
 pytest -q
 ```
 
-200 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
+219 tests. 67 check the pack itself: every printed value is on the page the ground truth says, scans have no text
 layer, amounts add up (computed with `Decimal`), each planted problem is present, the personal data is synthetic,
 and the bad files fail the signature check. 65 cover phase 2: all 20 invoices go through the real upload flow and
 the 4 bad files are refused with the expected reason; oversized, encrypted, scripted and too-long PDFs; lying about
@@ -227,6 +299,11 @@ the optional AI reader with a fake client (masked input, grounding, disagreement
 nothing unapproved reaches the downstream feed; blocking problems; second approvals by a different person; rejection;
 notes for warnings; personal data for the assigned reviewer only; who may assign, correct and approve; the
 append-only history; queue filters; and corrections surviving re-typed page text.
+7 cover phase 7: finding an approved invoice and opening its page; no unapproved, other-organisation or personal data
+in search; the index following approval; metrics and their definitions; analysts without amounts; warehouse views
+reconciling with the app; only approved metadata leaving; and the Snowflake reader role (fake connection).
+19 cover phase 8: the guide's threat scenarios, deletion and retention, the history trigger, alerts, member
+deactivation, and the staging entry point and template (database snapshot and cold start, worker start, invites).
 
 ## Plan
 
@@ -237,6 +314,6 @@ append-only history; queue filters; and corrections surviving re-typed page text
 5. Field extraction, PII detection and masking, rule checks (done)
 6. Human review and approval with history (done)
 7. Search, analytics and Snowflake (done; Snowflake views tested locally, live load needs the account)
-8. Security tests, staging deployment, demo and README
+8. Security tests, staging deployment, demo and README (done; staging deploy needs the AWS account owner)
 
 This is document assistance. It does not certify compliance or make legal, tax or payment decisions.

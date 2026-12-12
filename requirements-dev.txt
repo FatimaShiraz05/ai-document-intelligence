@@ -1,9 +1,9 @@
 -r requirements.txt
 reportlab>=4.0
-pypdfium2>=4.0
 pytest>=8.0
 httpx>=0.27
 moto[s3]>=5.0
 pyyaml>=6
 cfn-lint>=1.0
 ruff>=0.5
+mangum>=0.19

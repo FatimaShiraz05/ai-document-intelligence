@@ -1,5 +1,5 @@
 "use client";
-// Shown to roles that have no page yet in this phase (for example analysts, whose aggregate analytics arrive in phase 7).
+// Shown to roles that have no page of their own.
 import Shell from "@/components/Shell";
 import { useSession } from "@/lib/session";
 

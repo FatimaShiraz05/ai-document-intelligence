@@ -317,7 +317,7 @@ def duplicate_of(con, org_id, doc_id, number, supplier):
         """SELECT a.doc_id FROM fields a JOIN fields b ON a.doc_id=b.doc_id AND b.name='supplier_name'
            JOIN documents d ON d.doc_id=a.doc_id
            WHERE a.org_id=? AND a.name='invoice_number' AND a.value=? AND lower(b.value)=lower(?) AND a.doc_id<>?
-           AND d.status NOT IN ('rejected','cancelled','review_rejected')
+           AND d.status NOT IN ('rejected','cancelled','review_rejected','deleted')
            AND (d.created_at, d.doc_id) < (SELECT created_at, doc_id FROM documents WHERE doc_id=?)
            ORDER BY d.created_at LIMIT 1""", (org_id, number, supplier, doc_id, doc_id)).fetchone()
 

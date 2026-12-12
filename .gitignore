@@ -13,3 +13,4 @@ frontend/out/
 config/snowflake.json
 config/*.p8
 config/*.pub
+build/

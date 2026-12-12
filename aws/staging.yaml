@@ -1,0 +1,396 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AI Document Intelligence STAGING. One Lambda function (reserved concurrency 1) behind an API Gateway HTTP API
+  serves the web app and API and runs the processing worker; Amazon Textract reads scans; source files, page pictures
+  and the app database snapshot live in one private, encrypted, versioned bucket. Firebase sign-in, invited emails only.
+  Logs 30 days, alarms by email, monthly budget alert. Synthetic invoices only.
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: S3 bucket holding the Lambda package (made by aws/build_staging.py)
+  CodeKey:
+    Type: String
+    Default: docintel/lambda.zip
+  FirebaseProjectId:
+    Type: String
+  FirebaseApiKey:
+    Type: String
+    Description: Firebase web API key (public by design; identifies the project, grants nothing on its own)
+  Invites:
+    Type: String
+    NoEcho: true
+    Description: "Who may sign in: email=org-a:uploader,org-b:viewer; other@example.com=org-a:reviewer"
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Description: Gets alarms and the budget alert (each needs a one-time confirmation click)
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 5
+
+Resources:
+  DocumentsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-unfinished-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: expire-old-versions        # deleted files and old database snapshots are gone for good after 30 days
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            ExpiredObjectDeleteMarker: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!Sub "https://*.execute-api.${AWS::Region}.amazonaws.com"]
+            AllowedMethods: [POST]
+            AllowedHeaders: ["*"]
+            MaxAge: 300
+      Tags:
+        - Key: project
+          Value: ai-document-intelligence
+        - Key: env
+          Value: staging
+
+  DocumentsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DocumentsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DocumentsBucket.Arn
+              - !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyUnencryptedUploads
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              "Null":
+                s3:x-amz-server-side-encryption: "true"
+          - Sid: DenyKeysOutsideTenantLayout
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            NotResource:
+              - !Sub "${DocumentsBucket.Arn}/org/*"
+              - !Sub "${DocumentsBucket.Arn}/system/docintel.db"
+          - Sid: AppRoleOnly
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+            Resource: !Sub "${DocumentsBucket.Arn}/*"
+            Condition:
+              StringNotEquals:
+                aws:PrincipalArn: !GetAtt FunctionRole.Arn
+
+  TokenSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Session-token signing key for AI Document Intelligence staging
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LogGroup.Arn
+              - Sid: ReadOnlyThisSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref TokenSecret
+              - Sid: DocumentsAndSnapshot
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}/org/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}/system/docintel.db"
+              - Sid: BucketSettingsForTheIntegrationsPage
+                Effect: Allow
+                Action: ["s3:GetBucketPublicAccessBlock", "s3:GetEncryptionConfiguration", "s3:ListBucket"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}"
+              - Sid: Ocr
+                Effect: Allow
+                Action: ["textract:DetectDocumentText", "textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"]
+                Resource: "*"
+              - Sid: StartOwnWorker
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-app"
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-app"
+      RetentionInDays: 30
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-app"
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: lambda_app.handler
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      MemorySize: 1536
+      Timeout: 60
+      ReservedConcurrentExecutions: 1          # one copy of the SQLite database; also caps cost
+      EphemeralStorage:
+        Size: 1024
+      Role: !GetAtt FunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          DOCINTEL_ENV: staging
+          DOCINTEL_AUTH: firebase
+          DOCINTEL_TOKEN_SECRET_ARN: !Ref TokenSecret
+          DOCINTEL_STORAGE: s3
+          DOCINTEL_BUCKET: !Ref DocumentsBucket
+          DOCINTEL_QUEUE: local
+          DOCINTEL_OCR: textract
+          DOCINTEL_INVITES: !Ref Invites
+          FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
+          FIREBASE_API_KEY: !Ref FirebaseApiKey
+          FIREBASE_AUTH_DOMAIN: !Sub "${FirebaseProjectId}.firebaseapp.com"
+
+  AsyncConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Function
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0                  # the 5-minute schedule retries; jobs keep their own retry count
+      MaximumEventAgeInSeconds: 900
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${AWS::StackName}-http"
+      ProtocolType: HTTP
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Function.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: $default
+      Target: !Sub "integrations/${Integration}"
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Function
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*"
+
+  WorkerSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Every 5 minutes, process jobs that are waiting for a retry
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Id: drain
+          Arn: !GetAtt Function.Arn
+          Input: '{"drain": true}'
+
+  SchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Function
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WorkerSchedule.Arn
+
+  RetentionSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Daily retention sweep (deletes documents past their retention period; each deletion audited)
+      ScheduleExpression: cron(0 19 * * ? *)
+      State: ENABLED
+      Targets:
+        - Id: retention
+          Arn: !GetAtt Function.Arn
+          Input: '{"retention": true}'
+
+  RetentionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Function
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt RetentionSchedule.Arn
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      KmsMasterKeyId: alias/aws/sns
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The app function had errors or timeouts in 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Function
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  FailedJobsMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"(dead)"'
+      MetricTransformations:
+        - MetricNamespace: DocIntel/Staging
+          MetricName: JobsDead
+          MetricValue: "1"
+          DefaultValue: 0
+
+  FailedJobsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A processing job failed after all retries (it is on the Processing page for a manual retry)
+      Namespace: DocIntel/Staging
+      MetricName: JobsDead
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  DeniedAccessMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"access denied"'
+      MetricTransformations:
+        - MetricNamespace: DocIntel/Staging
+          MetricName: AccessDenied
+          MetricValue: "1"
+          DefaultValue: 0
+
+  DeniedAccessAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Unusual number of refused requests (someone probing other documents or organisations)
+      Namespace: DocIntel/Staging
+      MetricName: AccessDenied
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 20
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+
+Outputs:
+  Url:
+    Description: Staging URL (add this host to Firebase > Authentication > Settings > Authorized domains)
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+  Bucket:
+    Value: !Ref DocumentsBucket
