@@ -34,5 +34,6 @@ Remove: empty the documents bucket (all versions), then delete the stack.
 | What you see | Cause | Fix |
 |---|---|---|
 | Stack rolls back: "ReservedConcurrentExecutions ... below its minimum value of [10]" | New accounts have a concurrency limit of 10 and cannot reserve any | Fixed in the template: no reserved concurrency; a lock object in the bucket keeps one writer of the database |
+| Every page returns 500; log says `FileNotFoundError ... config/fields.json` | The package left out the field settings and the warehouse SQL | Fixed in `aws/build_staging.py`; a test now imports the app from a copy of the package |
 | Uploads end with "The connection dropped" | A new bucket's global address redirects for up to a day; browsers block the redirect | Fixed: signed links use the regional address |
 | Scans stay queued, then fail; log says `textract error: SubscriptionRequiredException` | Textract is not enabled for the account (new accounts on the free plan) | Code now sends the page to a person at once (manual fallback). To use Textract, the account owner upgrades the account plan in the AWS console (Billing); no redeploy needed |

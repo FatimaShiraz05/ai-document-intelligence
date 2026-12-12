@@ -3,8 +3,9 @@
 A portfolio project, built in phases: upload supplier invoices, extract text and fields with evidence, detect and
 mask personal data, and send uncertain results to human review. AI reads and writes; code does the maths and the checks.
 
-**Status: all 8 phases done.** Runs locally with one command; a staging deployment on AWS (Lambda, S3, Textract)
-is ready to deploy from [aws/staging.yaml](aws/staging.yaml) ([how](docs/DEPLOY_STAGING.md)). Synthetic invoices only.
+**Status: all 8 phases done.** Runs locally with one command. A staging copy runs on AWS (Singapore: Lambda, S3,
+Firebase sign-in) from [aws/staging.yaml](aws/staging.yaml) ([how](docs/DEPLOY_STAGING.md)); sign-in is for invited
+emails only. Synthetic invoices only.
 
 | Upload center | Review queue |
 |---|---|
@@ -111,6 +112,13 @@ The upload works the same way for local disk and for Amazon S3:
   restored on a cold start; Firebase sign-in for invited emails only (demo sign-in is refused); session key in
   Secrets Manager; logs 30 days; alarms and a USD 5 monthly budget alert. Tested against a fake S3, and cfn-lint clean.
   A pilot with more users would use a managed database and the SQS worker ([aws/processing.yaml](aws/processing.yaml)).
+* **Deployed** (12-13 Dec 2026, ap-southeast-1). Checked live: Google sign-in for an invited email, demo sign-in
+  refused, upload straight to the private bucket, a digital invoice read from its text layer (8 fields at 99%) and held
+  for review because its total did not add up. The first deploy found four problems that tests on a fake S3 had not:
+  reserved concurrency refused on a new account (replaced by the S3 lock), a settings file missing from the package
+  (now tested), browser uploads blocked by the global S3 address (links now use the regional one), and Textract not yet
+  enabled on the account (scans now go straight to manual entry, with the real error logged). Details in
+  [DEPLOY_STAGING.md](docs/DEPLOY_STAGING.md). Not checked live: OCR on a scan, and the two-person approval.
 
 ## Phase 7: search, analytics and the warehouse
 
@@ -315,6 +323,6 @@ deactivation, and the staging entry point and template (database snapshot and co
 5. Field extraction, PII detection and masking, rule checks (done)
 6. Human review and approval with history (done)
 7. Search, analytics and Snowflake (done; Snowflake views tested locally, live load needs the account)
-8. Security tests, staging deployment, demo and README (done; staging deploy needs the AWS account owner)
+8. Security tests, staging deployment, demo and README (done; staging deployed 13 Dec 2026)
 
 This is document assistance. It does not certify compliance or make legal, tax or payment decisions.
