@@ -202,14 +202,29 @@ def seed_invites(con, spec):
             if org not in orgs or role not in ROLES or role == "platform_admin":
                 raise ValueError(f"invite: unknown organisation or role in '{m.strip()}'")
             plan.append((email, org, role))
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    invite_id = lambda email: "u-" + hashlib.sha256(email.encode()).hexdigest()[:12]  # noqa: E731
+    wanted = {(email, org) for email, org, _ in plan}
     with con:
         for email, org, role in plan:
             con.execute("INSERT OR IGNORE INTO organizations VALUES (?,?, 'active')", (org, orgs[org]))
-            uid = "u-" + hashlib.sha256(email.encode()).hexdigest()[:12]
+            name = email.split("@")[0]                    # no role in the name: roles change, names would go stale
             con.execute("INSERT OR IGNORE INTO users (user_id, email, name, status) VALUES (?,?,?, 'active')",
-                        (uid, email, f"{email.split('@')[0]} ({role.replace('_', ' ')})"))
+                        (invite_id(email), email, name))
             uid = con.execute("SELECT user_id FROM users WHERE lower(email)=?", (email,)).fetchone()[0]
-            con.execute("INSERT INTO memberships VALUES (?,?,?, 'active') ON CONFLICT(user_id, org_id) DO UPDATE SET role=excluded.role",
-                        (uid, org, role))
+            if uid == invite_id(email):
+                con.execute("UPDATE users SET name=? WHERE user_id=?", (name, uid))
+            con.execute("INSERT INTO memberships VALUES (?,?,?, 'active') ON CONFLICT(user_id, org_id) "
+                        "DO UPDATE SET role=excluded.role, status='active'", (uid, org, role))
             n += 1
+        # Taken off the list -> access ends: memberships of invited people that the list no longer names become inactive.
+        # Only people the list created (user id derived from the email); demo users and others are left alone.
+        for r in con.execute("SELECT m.user_id, m.org_id, lower(u.email) AS email FROM memberships m "
+                             "JOIN users u USING (user_id) WHERE m.status='active'").fetchall():
+            if r[0] == invite_id(r[2]) and (r[2], r[1]) not in wanted:
+                con.execute("UPDATE memberships SET status='inactive' WHERE user_id=? AND org_id=?", (r[0], r[1]))
+                con.execute("INSERT INTO audit_events (ts, actor, org_id, action, resource, outcome, detail) "
+                            "VALUES (?,?,?,?,?,?,?)", (now, "invites", r[1], "member_deactivated", r[0], "allowed",
+                                                       '{"reason": "removed from the invite list"}'))
     return n

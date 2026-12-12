@@ -218,3 +218,29 @@ def test_upload_links_use_the_regional_s3_address(monkeypatch):
     get = st.s3.generate_presigned_url("get_object", Params={"Bucket": "docs-staging", "Key": "org/org-a/x"}, ExpiresIn=60)
     for url in (post["url"], get):
         assert url.startswith(f"https://docs-staging.s3.{REGION}.amazonaws.com/"), url
+
+
+def test_taking_an_email_off_the_invite_list_ends_its_access():
+    """Staging left a removed email active (the list only ever added). Now removal deactivates and is audited;
+    inviting again reactivates; people the list did not create are never touched."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(db.SCHEMA)
+    con.execute("INSERT INTO organizations VALUES ('org-a', 'Org A', 'active')")
+    con.execute("INSERT INTO users (user_id, email, name, status) VALUES ('u-nurul', 'nurul@example.com', 'Nurul', 'active')")
+    con.execute("INSERT INTO memberships VALUES ('u-nurul', 'org-a', 'uploader', 'active')")
+    status = lambda email, org="org-a": con.execute(  # noqa: E731
+        "SELECT m.status FROM memberships m JOIN users u USING (user_id) WHERE u.email=? AND m.org_id=?", (email, org)).fetchone()[0]
+    db.seed_invites(con, "boss@x.com=org-a:compliance_manager; temp@x.com=org-a:uploader,org-b:viewer")
+    assert status("temp@x.com") == "active" and status("temp@x.com", "org-b") == "active"
+    db.seed_invites(con, "boss@x.com=org-a:uploader")                        # temp removed, boss's role changed
+    assert status("temp@x.com") == "inactive" and status("temp@x.com", "org-b") == "inactive"
+    assert status("boss@x.com") == "active" and status("nurul@example.com") == "active"
+    assert con.execute("SELECT name FROM users WHERE email='boss@x.com'").fetchone()[0] == "boss"   # no stale role in name
+    rows = con.execute("SELECT actor, resource, detail FROM audit_events WHERE action='member_deactivated'").fetchall()
+    assert len(rows) == 2 and all(r[0] == "invites" and "@" not in r[1] + r[2] for r in rows)       # no email in the log
+    db.seed_invites(con, "boss@x.com=org-a:uploader")                        # running again changes nothing
+    assert con.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0] == 2
+    db.seed_invites(con, "boss@x.com=org-a:uploader; temp@x.com=org-a:viewer")
+    assert status("temp@x.com") == "active" and status("temp@x.com", "org-b") == "inactive"
