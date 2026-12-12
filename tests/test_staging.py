@@ -118,7 +118,7 @@ def test_staging_template_matches_the_code():
     t = yaml.safe_load((ROOT / "aws" / "staging.yaml").read_text())
     r = t["Resources"]
     f = r["Function"]["Properties"]
-    assert f["Handler"] == "lambda_app.handler" and f["ReservedConcurrentExecutions"] == 1
+    assert f["Handler"] == "lambda_app.handler" and "ReservedConcurrentExecutions" not in f   # new accounts cannot reserve
     env = f["Environment"]["Variables"]
     assert env["DOCINTEL_ENV"] == "staging" and env["DOCINTEL_AUTH"] == "firebase" and env["DOCINTEL_STORAGE"] == "s3"
     assert "DOCINTEL_TOKEN_SECRET" not in env                                 # read from Secrets Manager at start
@@ -143,3 +143,39 @@ def test_refusals_are_logged_for_the_alarm_without_contents(caplog, appmod, logi
     lines = [r.getMessage() for r in caplog.records if r.name == "docintel.audit"]
     assert lines and lines[0].startswith("access denied: action=view_register actor=u-siti")
     assert os.environ.get("DOCINTEL_TOKEN_SECRET", "") not in "".join(lines) or not os.environ.get("DOCINTEL_TOKEN_SECRET")
+
+
+def test_two_copies_share_one_database_through_the_lock(staging, monkeypatch):
+    """New AWS accounts cannot reserve concurrency, so two warm copies may run: each request loads the newest database
+    under the lock, a busy lock answers 503, and a crashed copy's lock expires."""
+    cold_start, s3 = staging
+    a = cold_start()
+    a.handler(http_event("GET", "/api/health"))
+    b = cold_start()                                             # second copy, restored from the bucket
+    write = lambda la, n: la.locked(lambda: la.app.con.execute(  # noqa: E731
+        "INSERT INTO audit_events (ts, actor, org_id, action, resource, outcome) "
+        "VALUES ('2026-01-01T00:00:00+00:00', 'x', 'org-a', ?, 'r', 'allowed')", (n,)) and la.app.con.commit(), 1)
+    write(a, "from-a")
+    write(b, "from-b")                                           # b first loads a's change, then adds its own
+    write(a, "from-a-again")                                     # a loads b's change
+    count = lambda la: la.app.con.execute(  # noqa: E731
+        "SELECT COUNT(*) FROM audit_events WHERE action LIKE 'from-%'").fetchone()[0]
+    assert count(a) == 3
+    assert count(cold_start()) == 3
+    with pytest.raises(s3.exceptions.ClientError):
+        s3.head_object(Bucket="docs-staging", Key="system/docintel.lock")    # released after every use
+
+    token = a.acquire(1)                                         # another copy is busy
+    with pytest.raises(b.Busy):
+        b.acquire(0.5)                                           # the real lock refuses a second holder
+    monkeypatch.setattr(b, "acquire", lambda w: (_ for _ in ()).throw(b.Busy()))
+    r = b.handler(http_event("GET", "/api/health"))
+    assert r["statusCode"] == 503 and r["headers"]["retry-after"] == "2"
+    assert b.drain() == []                                       # the worker leaves it to the holder
+    a.release(token)
+
+    s3.put_object(Bucket="docs-staging", Key="system/docintel.lock",
+                  Body=json.dumps({"token": "crashed", "until": 0}).encode())
+    t = a.acquire(1)                                             # expired lock is removed
+    assert t and json.loads(s3.get_object(Bucket="docs-staging", Key="system/docintel.lock")["Body"].read())["token"] == t
+    a.release(t)

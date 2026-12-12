@@ -1,7 +1,7 @@
 # Deploying staging (AWS)
 
 One CloudFormation stack, [aws/staging.yaml](../aws/staging.yaml): a private encrypted bucket, one Lambda function
-(reserved concurrency 1) behind an HTTP API, Textract, Secrets Manager, alarms by email and a monthly budget alert.
+(a lock object in the bucket keeps one writer of the database at a time) behind an HTTP API, Textract, Secrets Manager, alarms by email and a monthly budget alert.
 Cost at demo use is expected to stay within a few US dollars a month (Lambda, Textract pages, S3).
 
 The account owner does the steps that need the AWS console and Firebase console; nothing here needs AWS access keys.

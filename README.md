@@ -105,7 +105,8 @@ The upload works the same way for local disk and for Amazon S3:
   failed jobs. Shown on Security & audit; in staging, CloudWatch alarms email on errors, dead jobs and refusals.
 * **Members**: an org admin can deactivate a person; access stops on their next request.
 * **Staging** ([aws/staging.yaml](aws/staging.yaml), [lambda_app.py](lambda_app.py), [deploy steps](docs/DEPLOY_STAGING.md)):
-  one Lambda function (reserved concurrency 1) behind an HTTP API serves the app and runs the worker; Textract for
+  one Lambda function behind an HTTP API serves the app and runs the worker (a lock object in the bucket lets one copy
+  write the database at a time; new AWS accounts cannot reserve concurrency); Textract for
   OCR; one private encrypted versioned bucket; the SQLite database is saved to that bucket after every change and
   restored on a cold start; Firebase sign-in for invited emails only (demo sign-in is refused); session key in
   Secrets Manager; logs 30 days; alarms and a USD 5 monthly budget alert. Tested against a fake S3, and cfn-lint clean.

@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  AI Document Intelligence STAGING. One Lambda function (reserved concurrency 1) behind an API Gateway HTTP API
+  AI Document Intelligence STAGING. One Lambda function (database lock in S3) behind an API Gateway HTTP API
   serves the web app and API and runs the processing worker; Amazon Textract reads scans; source files, page pictures
   and the app database snapshot live in one private, encrypted, versioned bucket. Firebase sign-in, invited emails only.
   Logs 30 days, alarms by email, monthly budget alert. Synthetic invoices only.
@@ -104,6 +104,7 @@ Resources:
             NotResource:
               - !Sub "${DocumentsBucket.Arn}/org/*"
               - !Sub "${DocumentsBucket.Arn}/system/docintel.db"
+              - !Sub "${DocumentsBucket.Arn}/system/docintel.lock"
           - Sid: AppRoleOnly
             Effect: Deny
             Principal: "*"
@@ -149,6 +150,7 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}/org/*"
                   - !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}/system/docintel.db"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DocumentsBucket}/system/docintel.lock"
               - Sid: BucketSettingsForTheIntegrationsPage
                 Effect: Allow
                 Action: ["s3:GetBucketPublicAccessBlock", "s3:GetEncryptionConfiguration", "s3:ListBucket"]
@@ -180,7 +182,6 @@ Resources:
         S3Key: !Ref CodeKey
       MemorySize: 1536
       Timeout: 60
-      ReservedConcurrentExecutions: 1          # one copy of the SQLite database; also caps cost
       EphemeralStorage:
         Size: 1024
       Role: !GetAtt FunctionRole.Arn
