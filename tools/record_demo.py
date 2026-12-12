@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from playwright.async_api import Error as BrowserError
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,8 +63,8 @@ class Recorder:
         self.frames.append((p, e["metadata"]["timestamp"]))
         try:
             await self.cdp.send("Page.screencastFrameAck", {"sessionId": e["sessionId"]})
-        except Exception:
-            pass
+        except BrowserError:      # a frame that arrives after the screencast stopped needs no ack
+            return
 
     async def stop(self, end_ts):
         await self.cdp.send("Page.stopScreencast")
@@ -297,14 +298,18 @@ async def main():
         lst = await rec.stop(max(end, rec.frames[-1][1] + 0.5))
         await browser.close()
 
+    return lst, len(rec.frames), tmp
+
+
+def encode(lst, frames, tmp):
     OUT.parent.mkdir(parents=True, exist_ok=True)
     ff = shutil.which("ffmpeg") or "ffmpeg"
     subprocess.run([ff, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps=25,format=yuv420p",
                     "-c:v", "libx264", "-crf", "23", "-preset", "medium", "-movflags", "+faststart", str(OUT)], check=True)
-    print(f"{OUT} ({OUT.stat().st_size // 1024} KB, {len(rec.frames)} frames)")
+    print(f"{OUT} ({OUT.stat().st_size // 1024} KB, {frames} frames)")
     shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    encode(*asyncio.run(main()))
